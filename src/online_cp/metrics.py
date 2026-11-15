@@ -14,8 +14,9 @@ The metrics fall into three theoretical families:
   [ALRW2 §3.1.5, Thm 3.1]; :class:`ErrorRate` measures validity rather than
   efficiency.
 - **Proper scoring rules** for distributional / probabilistic forecasts:
-  :class:`WinklerScore`, :class:`BrierScore`, :class:`LogLoss`, and the CRPS
-  family (:class:`TruncatedCRPS`, :class:`ConformalCRPS`).
+  :class:`WinklerScore`, :class:`BrierScore`, :class:`LogLoss`, and
+  :class:`CrispCRPS` (the CRPS of the crisp predictive CDF of a conformal
+  predictive distribution).
 - **Calibration diagnostics**: :class:`CalibrationError`, :class:`Width`.
 
 References to ALRW2 are to V. Vovk, A. Gammerman and G. Shafer,
@@ -45,9 +46,7 @@ __all__ = [
     "SetSize",
     "IntervalWidth",
     "WinklerScore",
-    "CRPS",
-    "TruncatedCRPS",
-    "ConformalCRPS",
+    "CrispCRPS",
     "BrierScore",
     "LogLoss",
     "Width",
@@ -378,134 +377,64 @@ class WinklerScore(Metric):
         return width
 
 
-class CRPS(Metric):
-    r"""Continuous Ranked Probability Score (CRPS) for conformal predictive systems.
+class CrispCRPS(Metric):
+    r"""Crisp Continuous Ranked Probability Score (CRPS) for conformal predictive systems.
 
-    The CRPS of a predictive CDF $F$ against an outcome $y$ is
-    $\int_{-\infty}^{\infty} (F(t) - \mathbf{1}\{y \leq t\})^2 \, dt$, a
-    **proper scoring rule** for distributional forecasts. For a conformal
-    predictive distribution the integral is taken against the (randomised)
-    predictive CDF $Q_\tau$.
+    A raw conformal predictive distribution (CPD) $Q_\tau$ places positive
+    probability mass at $\pm\infty$, causing the plain CRPS integral
+    $\int_{-\infty}^{\infty} (Q_\tau(t) - \mathbf{1}\{y \le t\})^2 \, dt$
+    to diverge. Following Vovk et al. (2020), this metric evaluates the CRPS
+    of the *crisp* predictive CDF
 
-    !!! warning "Deprecated"
-        This class is retained for backward compatibility and simply delegates
-        to :class:`TruncatedCRPS`. The raw CRPS integral diverges for a conformal
-        predictive distribution because its tails are mass-deficient (they do not
-        reach 0 and 1); prefer :class:`TruncatedCRPS` or :class:`ConformalCRPS`,
-        which keep the score finite by truncating the integral or replacing the
-        Heaviside indicator, respectively.
+    $$Q_{\mathrm{crisp}}(t) = \frac{1}{n} \sum_{i=1}^{n} \mathbf{1}\{C_i \le t\},$$
+
+    where $C_1 \le \dots \le C_n$ are the finite critical points of the CPD.
+    $Q_{\mathrm{crisp}}$ is a proper CDF supported on $[C_1, C_n]$, so the
+    integral is always finite and independent of the randomisation parameter
+    $\tau$.
+
+    Notes
+    -----
+    Up to the sample-size factor $\bigl(\frac{n}{n+1}\bigr)^2$, this score is
+    algebraically identical to both the lower envelope of CRPS over the
+    conformal probability box $[\Pi_0, \Pi_1]$ and the mass-deficient
+    matched-Heaviside CRPS, while avoiding small-$n$ scaling distortion in
+    online streams.
+
+    Evaluated exactly as a piecewise-constant integral over the finite critical
+    points and the outcome $y$; no numerical quadrature is used.
 
     Requires the ``cpd`` keyword argument (a conformal predictive distribution).
+    The ``tau`` keyword is accepted for API compatibility and ignored.
     """
 
-    def _score(self, y, Gamma=None, *, cpd=None, **kw):
-        import warnings
-
-        warnings.warn(
-            "CRPS is deprecated. Use TruncatedCRPS or ConformalCRPS instead.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        return TruncatedCRPS()._score(y, Gamma, cpd=cpd, **kw)
-
-
-class TruncatedCRPS(Metric):
-    r"""Truncated CRPS: integrate the CRPS over the data support only.
-
-    Computes the CRPS integrand but restricts it to the interval
-    $[C_1, C_{m-1}]$ spanned by the *finite* critical points of the conformal
-    predictive distribution, avoiding the divergence caused by its
-    mass-deficient tails. Using the exact piecewise-constant form,
-
-    $$
-    \mathrm{TruncatedCRPS} = \sum_{j=1}^{m-1}
-        \bigl[Q_\tau(C_j) - \mathbf{1}\{y \leq C_j\}\bigr]^2 \,
-        (C_{j+1} - C_j),
-    $$
-
-    where $C_1 < \dots < C_m$ are the finite critical points (the sorted
-    conformal scores), $Q_\tau$ is the conformal predictive CDF evaluated at
-    randomisation $\tau$, and the indicator is the usual Heaviside step.
-
-    Because of the truncation it is **not strictly proper**, but it is finite,
-    cheap, and a common pragmatic choice. See :class:`ConformalCRPS` for a
-    variant that replaces the Heaviside indicator instead of truncating.
-
-    Requires the ``cpd`` keyword argument and optionally ``tau`` (default 0.5).
-    """
-
-    def _score(self, y, Gamma=None, *, cpd=None, tau=0.5, **kw):
+    def _score(self, y, Gamma=None, *, cpd=None, tau=None, **kw):
         if cpd is None:
-            raise ValueError("TruncatedCRPS requires cpd keyword argument")
+            raise ValueError("CrispCRPS requires cpd keyword argument")
 
-        # Get finite critical points (exclude -inf and +inf sentinels)
-        Y = cpd.Y
-        finite_mask = np.isfinite(Y)
-        C = Y[finite_mask]
-
-        if len(C) < 2:
+        # Finite critical points C_1 <= ... <= C_n (excluding -inf and +inf sentinels)
+        C = cpd.Y[np.isfinite(cpd.Y)]
+        n = len(C)
+        if n < 1:
             return 0.0
 
-        # CDF values at finite critical points
-        Q = np.array([cpd(c, tau) for c in C])
-        # Indicator: 1{y <= C_j}
-        indicator = (y <= C).astype(float)
-
-        # Piecewise-constant integrand: [Q(C_j) - I(y <= C_j)]^2 * (C_{j+1} - C_j)
-        widths = np.diff(C)
-        integrand = (Q[:-1] - indicator[:-1]) ** 2
-
-        return float(np.sum(integrand * widths))
-
-
-class ConformalCRPS(Metric):
-    r"""Conformal CRPS: replace the Heaviside indicator with the CPD's own CDF.
-
-    Instead of truncating the integral, this variant replaces the Heaviside
-    indicator $\mathbf{1}\{y \leq C_j\}$ with the conformal predictive CDF
-    evaluated at the true outcome, $Q_\tau(y)$, used as a "conformal indicator".
-    This keeps both terms bounded by the CPD's mass, so the integrand inherits
-    the same mass-deficiency bounds:
-
-    $$
-    \mathrm{ConformalCRPS} = \sum_{j=1}^{m-1}
-        \bigl[Q_\tau(C_j) - Q_\tau(y)\bigr]^2 \, (C_{j+1} - C_j),
-    $$
-
-    with $C_1 < \dots < C_m$ the finite critical points and $Q_\tau$ the
-    conformal predictive CDF at randomisation $\tau$. Finite by construction;
-    **not strictly proper**, but theoretically motivated and a natural companion
-    to :class:`TruncatedCRPS`.
-
-    Requires the ``cpd`` keyword argument and optionally ``tau`` (default 0.5).
-    """
-
-    def _score(self, y, Gamma=None, *, cpd=None, tau=0.5, **kw):
-        if cpd is None:
-            raise ValueError("ConformalCRPS requires cpd keyword argument")
-
-        # Get finite critical points
-        Y = cpd.Y
-        finite_mask = np.isfinite(Y)
-        C = Y[finite_mask]
-
-        if len(C) < 2:
+        # Breakpoints: sorted unique finite critical points plus the outcome y
+        pts = np.unique(np.concatenate([C, np.asarray([y], dtype=float)]))
+        if len(pts) < 2:
             return 0.0
 
-        # CDF at each critical point and at y
-        Q = np.array([cpd(c, tau) for c in C])
-        Q_y = float(cpd(y, tau))
+        mids = 0.5 * (pts[:-1] + pts[1:])
+        widths = np.diff(pts)
 
-        # Piecewise-constant: [Q(C_j) - Q(y)]^2 * (C_{j+1} - C_j)
-        widths = np.diff(C)
-        integrand = (Q[:-1] - Q_y) ** 2
+        # Crisp empirical CDF on (C_j, C_{j+1}): (#{C_i <= t}) / n
+        idx = np.searchsorted(C, mids, side="right")
+        q_crisp = idx.astype(float) / n
 
-        return float(np.sum(integrand * widths))
+        # Heaviside step 1{y <= t}
+        heaviside = (y <= mids).astype(float)
 
+        return float(np.sum((q_crisp - heaviside) ** 2 * widths))
 
-# ---------------------------------------------------------------------------
-# Venn prediction metrics
-# ---------------------------------------------------------------------------
 
 
 class BrierScore(Metric):

@@ -34,7 +34,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 if __name__ != "__main__":
-    from online_cp.metrics import CRPS, BrierScore, ConformalCRPS, Metric, Metrics, ObservedFuzziness, TruncatedCRPS
+    from online_cp.metrics import (
+        BrierScore,
+        CrispCRPS,
+        Metric,
+        Metrics,
+        ObservedFuzziness,
+    )
 
 __all__ = [
     "progressive_val",
@@ -55,7 +61,7 @@ def _needs_cpd(metric):
     """Check if any metric in the composite requires a CPD."""
     if isinstance(metric, Metrics):
         return any(_needs_cpd(m) for m in metric)
-    return isinstance(metric, (CRPS, TruncatedCRPS, ConformalCRPS))
+    return isinstance(metric, CrispCRPS)
 
 
 def _iter_data(X_or_stream, y=None):

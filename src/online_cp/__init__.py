@@ -237,16 +237,13 @@ from online_cp.martingale import (
     shifted_legendre_poly as shifted_legendre_poly,
 )
 from online_cp.metrics import (
-    CRPS as CRPS,
-)
-from online_cp.metrics import (
     BrierScore as BrierScore,
 )
 from online_cp.metrics import (
     CalibrationError as CalibrationError,
 )
 from online_cp.metrics import (
-    ConformalCRPS as ConformalCRPS,
+    CrispCRPS as CrispCRPS,
 )
 from online_cp.metrics import (
     ErrorRate as ErrorRate,
@@ -271,9 +268,6 @@ from online_cp.metrics import (
 )
 from online_cp.metrics import (
     SetSize as SetSize,
-)
-from online_cp.metrics import (
-    TruncatedCRPS as TruncatedCRPS,
 )
 from online_cp.metrics import (
     Width as Width,

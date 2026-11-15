@@ -3,9 +3,8 @@ import pytest
 
 from online_cp.classifiers import DiscretePredictionSet
 from online_cp.metrics import (
-    CRPS,
     BrierScore,
-    ConformalCRPS,
+    CrispCRPS,
     ErrorRate,
     IntervalWidth,
     LogLoss,
@@ -13,7 +12,6 @@ from online_cp.metrics import (
     ObservedExcess,
     ObservedFuzziness,
     SetSize,
-    TruncatedCRPS,
     Width,
     WinklerScore,
 )
@@ -350,66 +348,126 @@ def simple_cpd():
     return cps.predict_cpd(X[40]), Y[40]
 
 
-class TestTruncatedCRPS:
+
+class TestCrispCRPS:
     def test_nonnegative(self, simple_cpd):
         cpd, y = simple_cpd
-        m = TruncatedCRPS()
+        m = CrispCRPS()
         score = m.update(y=y, cpd=cpd)
         assert score >= 0.0
 
+    def test_finite(self, simple_cpd):
+        cpd, y = simple_cpd
+        m = CrispCRPS()
+        score = m.update(y=y, cpd=cpd, tau=0.5)
+        assert np.isfinite(score)
+
+    def test_requires_cpd(self, simple_cpd):
+        cpd, y = simple_cpd
+        m = CrispCRPS()
+        with pytest.raises(ValueError, match="cpd"):
+            m.update(y=y)
+
     def test_zero_at_perfect_prediction(self):
-        """If y is exactly a critical point with Q(y)=1, score should be small."""
-        from online_cp.CPS import RidgePredictionMachine
+        """If y equals a critical point that is the top of the crisp CDF
+        (i.e. Q_crisp(y)=1) the score is small; a degenerate 1-point CPD with
+        y == C_1 gives exactly 0."""
+        from online_cp.CPS import NearestNeighboursPredictiveDistributionFunction
 
-        rng = np.random.default_rng(111)
-        N = 30
-        X = rng.normal(size=(N, 1))
-        Y = X[:, 0] * 2  # no noise
-        cps = RidgePredictionMachine(a=0.01, warnings=False)
-        cps.learn_initial_training_set(X[:20], Y[:20])
-        cpd = cps.predict_cpd(X[20])
-        m = TruncatedCRPS()
-        score = m.update(y=Y[20], cpd=cpd, tau=0.5)
-        # Should be small (near-perfect fit)
-        assert score < 1.0
+        # Single finite critical point C_1=0.0; Q_crisp(t) = 1{t >= 0}.
+        # With y = 0.0, Q_crisp(y) = 1 and the integral over [C_1, inf) is
+        # (1-1)^2 * width = 0 on the support; below C_1 the CDF is 0 and the
+        # Heaviside is 0, so the whole score is 0.
+        cpd = NearestNeighboursPredictiveDistributionFunction(
+            np.array([0.0, 1.0]), np.array([0.0, 1.0]), np.array([0.0, np.inf])
+        )
+        assert CrispCRPS()._score(0.0, cpd=cpd) == 0.0
 
-    def test_finite(self, simple_cpd):
+    def test_analytical_energy_formula(self, simple_cpd):
+        """CrispCRPS must equal the closed-form energy/CRPS identity for the
+        crisp empirical CDF:
+
+            CRPS(Q_crisp, y) = (1/n) * sum_i |C_i - y|
+                                - (1/n^2) * sum_i (2*i - 1 - n) * C_(i)
+
+        where C_(i) are the order statistics of the finite critical points.
+        """
         cpd, y = simple_cpd
-        m = TruncatedCRPS()
-        score = m.update(y=y, cpd=cpd, tau=0.5)
-        assert np.isfinite(score)
+        C = np.sort(cpd.Y[np.isfinite(cpd.Y)])
+        n = len(C)
+        # Term 1: (1/n) * sum |C_i - y|
+        term1 = np.mean(np.abs(C - y))
+        # Term 2: (1/n^2) * sum (2*i - 1 - n) * C_(i), with i = 1..n
+        idx = np.arange(1, n + 1)
+        term2 = np.sum((2 * idx - 1 - n) * C) / (n * n)
+        expected = term1 - term2
+        score = CrispCRPS()._score(y, cpd=cpd)
+        assert np.isclose(score, expected, rtol=1e-10, atol=1e-12)
 
+    def test_single_point_returns_abs(self):
+        """For n = 1 the crisp CDF is 1{t >= C_1} and the score is |C_1 - y|."""
+        from online_cp.CPS import NearestNeighboursPredictiveDistributionFunction
 
-class TestConformalCRPS:
-    def test_nonnegative(self, simple_cpd):
+        cpd = NearestNeighboursPredictiveDistributionFunction(
+            np.array([0.0, 1.0]), np.array([0.0, 1.0]), np.array([3.0, np.inf])
+        )
+        assert np.isclose(CrispCRPS()._score(1.0, cpd=cpd), abs(3.0 - 1.0), rtol=1e-12)
+
+    def test_tied_critical_points(self):
+        """Duplicate critical points must not crash and must match the
+        closed-form energy formula (which is defined for tied order
+        statistics as well)."""
+        from online_cp.CPS import NearestNeighboursPredictiveDistributionFunction
+
+        # C = [1, 1, 2] (two ties at 1.0), L/U consistent with a 3-level CPD.
+        cpd = NearestNeighboursPredictiveDistributionFunction(
+            np.array([0.0, 1.0 / 3, 2.0 / 3, 1.0 - 1.0 / 3]),
+            np.array([1.0 / 3, 2.0 / 3, 1.0 / 3 + 1.0 / 3, 1.0]),
+            np.array([-np.inf, 1.0, 1.0, 2.0, np.inf]),
+        )
+        y = 1.5
+        C = np.sort(cpd.Y[np.isfinite(cpd.Y)])
+        assert np.array_equal(C, np.array([1.0, 1.0, 2.0]))
+        n = len(C)
+        idx = np.arange(1, n + 1)
+        expected = np.mean(np.abs(C - y)) - np.sum((2 * idx - 1 - n) * C) / (n * n)
+        assert np.isclose(CrispCRPS()._score(y, cpd=cpd), expected, rtol=1e-10, atol=1e-12)
+
+    def test_y_outside_support(self):
+        """Outcomes far below / above [C_1, C_n] must be finite and
+        non-negative (the crisp CDF saturates at 0 and 1 on the tails)."""
+        cpd, y0 = _make_ridge_cpd(np.random.default_rng(99), 20)
+        C = cpd.Y[np.isfinite(cpd.Y)]
+        for y in (C[0] - 100.0, C[-1] + 100.0, y0):
+            score = CrispCRPS()._score(y, cpd=cpd)
+            assert np.isfinite(score) and score >= 0.0
+
+    def test_tau_invariance(self, simple_cpd):
+        """The score is independent of tau (accepted but ignored)."""
         cpd, y = simple_cpd
-        m = ConformalCRPS()
-        score = m.update(y=y, cpd=cpd, tau=0.5)
-        assert score >= 0.0
+        base = CrispCRPS()._score(y, cpd=cpd)
+        for tau in (0.0, 0.25, 0.5, 0.75, 1.0):
+            assert np.isclose(CrispCRPS()._score(y, cpd=cpd, tau=tau), base, rtol=1e-12)
 
-    def test_finite(self, simple_cpd):
+    def test_running_mean_accumulates(self, simple_cpd):
         cpd, y = simple_cpd
-        m = ConformalCRPS()
-        score = m.update(y=y, cpd=cpd, tau=0.5)
-        assert np.isfinite(score)
-
-    def test_different_from_truncated(self, simple_cpd):
-        """ConformalCRPS and TruncatedCRPS should generally differ."""
-        cpd, y = simple_cpd
-        s1 = TruncatedCRPS().update(y=y, cpd=cpd, tau=0.5)
-        s2 = ConformalCRPS().update(y=y, cpd=cpd, tau=0.5)
-        # They can be equal in degenerate cases, but usually differ
-        # Just check both are finite and non-negative
-        assert s1 >= 0 and s2 >= 0
-        assert np.isfinite(s1) and np.isfinite(s2)
+        m = CrispCRPS()
+        s1 = m.update(y=y, cpd=cpd)
+        s2 = m.update(y=y, cpd=cpd)
+        assert np.isclose(m.get(), 0.5 * (s1 + s2))
+        assert len(m.values) == 2
 
 
-class TestCRPSDeprecation:
-    def test_warns(self, simple_cpd):
-        cpd, y = simple_cpd
-        m = CRPS()
-        with pytest.warns(DeprecationWarning, match="deprecated"):
-            m.update(y=y, cpd=cpd)
+def _make_ridge_cpd(rng, n_train, a=1.0):
+    """Build a Ridge CPD and return (cpd, y_true) with a fresh test point."""
+    from online_cp.CPS import RidgePredictionMachine
+
+    N = n_train + 1
+    X = rng.normal(size=(N, 2))
+    Y = X @ rng.normal(size=2) + rng.normal(scale=rng.uniform(0.1, 2.0), size=N)
+    cps = RidgePredictionMachine(a=a, warnings=False)
+    cps.learn_initial_training_set(X[:n_train], Y[:n_train])
+    return cps.predict_cpd(X[n_train]), Y[n_train]
 
 
 # ---------------------------------------------------------------------------

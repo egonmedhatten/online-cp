@@ -325,7 +325,7 @@ for i in range(len(X_test)):
 | **Mondrian trees & forests** | `MondrianTree`, `ConformalMondrianTreeClassifier`, `ConformalMondrianForestClassifier`, `ConformalMondrianTreeRegressor`, `ConformalMondrianForestRegressor`, `MondrianVennPredictor`, `MondrianTreePredictionMachine` — adaptive partition predictors |
 | **Predictive Systems** | `RidgePredictionMachine`, `KernelRidgePredictionMachine`, `NearestNeighboursPredictionMachine`, `DempsterHillConformalPredictiveSystem` |
 | **Decision Making** | `ConformalPredictiveDecisionMaker`, `UtilityFunction`, `cps_decision`, `venn_decision` |
-| **Metrics** | `ErrorRate`, `ObservedExcess`, `ObservedFuzziness`, `SetSize`, `IntervalWidth`, `WinklerScore`, `CRPS` |
+| **Metrics** | `ErrorRate`, `ObservedExcess`, `ObservedFuzziness`, `SetSize`, `IntervalWidth`, `WinklerScore`, `CrispCRPS` |
 | **Evaluation** | `progressive_val()`, `iter_progressive_val()` — streaming test-then-train |
 | **Plotting** | `plot_coverage`, `plot_martingale`, `plot_detector`, `plot_intervals`, `plot_set_sizes` |
 | **Martingales** | `PluginMartingale`, `SimpleMixtureMartingale`, `SimpleJumper`, `CompositeJumper`, `SleeperStayer`, `SleeperDrifter` |  

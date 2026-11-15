@@ -29,6 +29,13 @@ A6  ``log_loss_point`` output in [0, 1]
     No bounds check on p0, p1; ``log_loss_point(-0.5, -0.5) == -0.5``.
     Fix: raise ``ValueError`` when p0 or p1 is outside [0, 1].
 
+A7  ``CrispCRPS`` energy-form identity on degenerate (tied/duplicate) CPDs
+    ``CrispCRPS`` evaluates the crisp empirical CDF with a vectorised
+    ``searchsorted``.  The identity  ``score == (1/n) * sum_i |C_i - y|
+    - (1/n^2) * sum_i (2*i - 1 - n) * C_(i)``  (the closed-form CRPS of the
+    crisp CDF) must hold for any CPD, including the degenerate
+    tied-critical-point regime produced by duplicate training rows.
+
 NOTE: do *not* add ``from __future__ import annotations`` — leancheck reads
 ``__annotations__`` and needs real type objects, not PEP-563 strings.
 """
@@ -39,6 +46,7 @@ import numpy as np
 from online_cp import (
     ConformalNearestNeighboursRegressor,
     ConformalRidgeRegressor,
+    CrispCRPS,
     MondrianTreePredictionMachine,
     OptimisticFTRLBarrierLegendreMartingale,
     RidgePredictionMachine,
@@ -162,6 +170,74 @@ def prop_cpd_quantile_lower_bound_with_dups(p: PValue, tau: UnitProb) -> bool:
 
 def test_cpd_quantile_lower_bound_with_dups():
     assert leancheck.check(prop_cpd_quantile_lower_bound_with_dups, max_tests=_TESTS_MED, silent=True)
+
+
+# ======================================================================= #
+# A7 – CrispCRPS energy-form identity on degenerate (tied/duplicate) CPDs  #
+#                                                                          #
+# CrispCRPS evaluates the crisp empirical CDF Q_crisp(t) = (1/n) sum_i     #
+# 1{C_i <= t} with a vectorised searchsorted.  The closed-form CRPS of a    #
+# step CDF is the energy/identity                                          #
+#     score == (1/n) * sum_i |C_i - y| - (1/n^2) * sum_i (2*i - 1 - n)*C_(i)#
+# where C_(i) are the order statistics.  This must hold for ANY CPD,        #
+# including degenerate ones with tied C values (duplicate training rows ->  #
+# all interior C equal) and y coinciding with a critical point.  A          #
+# regression that mis-handles ties in the searchsorted level selection      #
+# would break this identity.                                                #
+# ======================================================================= #
+
+
+def _crisp_energy_reference(cpd, y) -> float:
+    """Reference CRPS of the crisp empirical CDF via the closed form.
+
+    CRPS(Q_crisp, y) = (1/n) * sum_i |C_i - y|
+                      - (1/n^2) * sum_i (2*i - 1 - n) * C_(i),
+    where C_(1) <= ... <= C_(n) are the order statistics of the finite
+    critical points (ties allowed).
+    """
+    C = np.sort(cpd.Y[np.isfinite(cpd.Y)])
+    n = len(C)
+    if n < 1:
+        return 0.0
+    term1 = np.mean(np.abs(C - y))
+    idx = np.arange(1, n + 1)
+    term2 = np.sum((2 * idx - 1 - n) * C) / (n * n)
+    return float(term1 - term2)
+
+
+def _ridge_cpd_with_dups(rng_seed: int, n_dups: int):
+    """Build a Ridge CPD from duplicated training rows (tied C values)."""
+    X = np.tile(np.array([[1.0, 0.0]]), (n_dups, 1))
+    Y = np.ones(n_dups)
+    # perturb the test point deterministically from the seed so the outcome
+    # varies across enumerated cases
+    xq = np.array([0.5 + (rng_seed % 7) * 0.1, 0.0])
+    y_true = float(1.0 + (rng_seed % 5) * 0.3)
+    m = RidgePredictionMachine(a=1.0, warnings=False)
+    m.learn_initial_training_set(X, Y)
+    cpd = m.predict_cpd(xq)
+    return cpd, y_true
+
+
+def prop_crisp_crps_energy_identity_dups(seed: int, n_dups: int) -> bool:
+    """CrispCRPS == closed-form energy/CRPS identity for tied CPDs.
+
+    Also asserts the score is finite and non-negative.  n_dups is capped to a
+    small range via abs-mod so the enumerated cases stay cheap; the tied-C
+    regime is the degenerate corner the identity must survive.
+    """
+    n_dups = 2 + abs(seed) % 6  # 2..7 duplicate rows
+    cpd, y = _ridge_cpd_with_dups(seed, n_dups)
+    score = CrispCRPS()._score(y, cpd=cpd)
+    if not (np.isfinite(score) and score >= 0.0):
+        return False
+    # independent closed-form reference (energy identity)
+    ref = _crisp_energy_reference(cpd, y)
+    return bool(np.isclose(score, ref, rtol=1e-9, atol=1e-12))
+
+
+def test_crisp_crps_energy_identity_dups():
+    assert leancheck.check(prop_crisp_crps_energy_identity_dups, max_tests=_TESTS_MED, silent=True)
 
 
 # ======================================================================= #

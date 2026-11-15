@@ -16,7 +16,7 @@
 
 ::: online_cp.metrics.WinklerScore
 
-::: online_cp.metrics.CRPS
+::: online_cp.metrics.CrispCRPS
 
 ## Venn Prediction Metrics
 

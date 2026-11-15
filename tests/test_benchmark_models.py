@@ -96,7 +96,7 @@ class TestRunner:
         datasets = load_datasets("regression")
         result = run_benchmark(configs[0], datasets[0], cap=50)
         assert result is not None
-        assert "CRPS" in result
+        assert "CrispCRPS" in result
 
     def test_venn_benchmark_smoke(self):
         configs = get_configs("venn")

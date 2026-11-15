@@ -14,8 +14,8 @@ import numpy as np
 
 from online_cp.evaluate import progressive_val
 from online_cp.metrics import (
-    CRPS,
     BrierScore,
+    CrispCRPS,
     ErrorRate,
     IntervalWidth,
     LogLoss,
@@ -35,7 +35,7 @@ def _metrics_for_task(task: str) -> Metrics:
     elif task == "classification":
         return ErrorRate() + SetSize() + ObservedExcess() + ObservedFuzziness()
     elif task == "cps":
-        return ErrorRate() + IntervalWidth() + CRPS()
+        return ErrorRate() + IntervalWidth() + CrispCRPS()
     elif task == "venn":
         return BrierScore() + LogLoss() + Width()
     else:

@@ -144,7 +144,7 @@ def main():
     metric_map = {
         "regression": ["ErrorRate", "IntervalWidth", "WinklerScore", "time_s"],
         "classification": ["ErrorRate", "SetSize", "ObservedExcess", "ObservedFuzziness", "time_s"],
-        "cps": ["ErrorRate", "IntervalWidth", "CRPS", "time_s"],
+        "cps": ["ErrorRate", "IntervalWidth", "CrispCRPS", "time_s"],
         "venn": ["BrierScore", "LogLoss", "Width", "time_s"],
     }
 

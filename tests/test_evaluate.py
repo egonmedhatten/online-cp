@@ -28,14 +28,12 @@ from online_cp.evaluate import (
     _wrap_progress,
 )
 from online_cp.metrics import (
-    CRPS,
     BrierScore,
-    ConformalCRPS,
+    CrispCRPS,
     ErrorRate,
     IntervalWidth,
     Metrics,
     ObservedFuzziness,
-    TruncatedCRPS,
 )
 from online_cp.prediction_set import DiscretePredictionSet
 
@@ -51,8 +49,8 @@ class TestNeedsHelpers:
         assert _needs_p_values(ErrorRate()) is False
 
     def test_cpd_needs_composite(self):
-        # ErrorRate + IntervalWidth + CRPS: only CRPS needs a CPD.
-        m = ErrorRate() + IntervalWidth() + CRPS()
+        # ErrorRate + IntervalWidth + CrispCRPS: only CrispCRPS needs a CPD.
+        m = ErrorRate() + IntervalWidth() + CrispCRPS()
         assert _needs_cpd(m) is True
         assert _needs_p_values(m) is False
 
@@ -61,7 +59,7 @@ class TestNeedsHelpers:
         assert _needs_cpd(m) is False
 
     def test_cpd_helpers_recognise_all_cpd_metric_kinds(self):
-        for cls in (CRPS, TruncatedCRPS, ConformalCRPS):
+        for cls in (CrispCRPS,):
             assert _needs_cpd(cls()) is True
 
     def test_p_values_helper_recognises_only_observed_fuzziness(self):

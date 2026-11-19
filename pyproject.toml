@@ -10,7 +10,7 @@ authors = [
 ]
 description = "An implementation of online conformal prediction"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
 	'numpy',
 	'scipy',
@@ -27,7 +27,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# Pinned so the CI Python matrix (3.9/3.11/3.12) is reproducible: numba's
+# Pinned so the CI Python matrix (3.10/3.11/3.12) is reproducible: numba's
 # supported-Python range shifts between releases, and the Mondrian kernels rely
 # on its @njit behavior being stable.
 fast = [

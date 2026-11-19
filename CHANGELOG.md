@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **BREAKING: dropped Python 3.9 support; `requires-python` is now `>=3.10`.**
+  Two independent reasons made 3.9 untenable:
+  1. GitHub's `ubuntu-latest` moved to Ubuntu 26.04, and the
+     `actions/python-versions` manifest ships **no CPython 3.9 build for
+     26.04** (the 3.9 series tops out at 22.04/24.04). `actions/setup-python`
+     therefore fails during "Set up Python" — before any test runs — which is
+     what broke the `test (3.9)` CI leg.
+  2. `leancheck >= 0.1.0`, which `tests/test_properties*.py` depend on, uses
+     PEP 634 `match`/`case` and is unimportable on 3.9 (`SyntaxError` at
+     collection). It declares no `Requires-Python`, so pip happily installs it
+     there. 3.9 was already not a genuinely testable target.
+  The CI matrix now covers 3.10/3.11/3.12.
+
 ### Performance
 - **`VariationalLegendreJumper` per-step constant factor reduced ~5–6×.** The
   mean-field consensus hot path was the dominant VLJ cost. Two changes, each

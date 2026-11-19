@@ -677,6 +677,110 @@ class TestITPLJ:
 
 
 # ---------------------------------------------------------------------------
+# VariationalLegendreJumper performance-path equivalence tests
+# ---------------------------------------------------------------------------
+
+
+class TestVariationalLegendreJumperFastPath:
+    """Guard the optimized VLJ consensus/coupling against the frozen reference.
+
+    The VLJ hot path was vectorized: the per-step mean-field coupling
+    ``Z(eps_k -> v, eps_bar_\neq k)`` is affine in the grid value ``v`` with slope
+    ``dZ/d eps_k``, so it is evaluated as ``1 + eps_array * grad_k`` instead of
+    re-running the longdouble Gaunt sum once per grid point. These tests pin the
+    fast path to :func:`_Z_for_own_eps` (the exact reference) and to the original
+    64-sweep scipy-based solver, so a future refactor cannot silently change the
+    martingale the paper's validity claims rest on.
+    """
+
+    def test_marginal_coupling_matches_reference(self):
+        from online_cp.martingale.legendre import _Z_for_own_eps
+
+        rng = np.random.default_rng(123)
+        for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]):
+            for g in (5, 11):
+                vlj = VariationalLegendreJumper(
+                    orders=orders, epsilon_grid=np.linspace(-0.5, 0.5, g), J=0.01,
+                    store_p_values=False,
+                )
+                allc = vlj._marginal_coupling_all(np.zeros(len(orders)))
+                assert allc.shape == (len(orders), g)
+                for _ in range(5):
+                    eb = rng.uniform(-0.5, 0.5, vlj.K)
+                    allc = vlj._marginal_coupling_all(eb)
+                    for k in range(vlj.K):
+                        assert np.isclose(
+                            allc[k], vlj._marginal_coupling(eb, k),
+                            rtol=1e-12, atol=1e-15,
+                        ).all()
+                        ref = np.array([
+                            _Z_for_own_eps(eb, k, float(e), vlj._gaunt_terms)
+                            for e in vlj.epsilon_grid
+                        ])
+                        assert np.allclose(allc[k], ref, rtol=0, atol=1e-12), (
+                            f"orders={orders} g={g} k={k} max err "
+                            f"{np.max(np.abs(allc[k] - ref))}"
+                        )
+
+    def test_trajectory_matches_reference_solver(self):
+        """Optimized 20-sweep / logaddexp path == frozen 64-sweep scipy path."""
+        from scipy.special import logsumexp as _lse
+
+        def ref_coupling(m, eb, k):
+            from online_cp.martingale.legendre import _Z_for_own_eps
+            if not m._gaunt_terms:
+                return np.ones(m.g)
+            return np.array([
+                _Z_for_own_eps(eb, k, float(e), m._gaunt_terms)
+                for e in m.epsilon_grid
+            ])
+
+        def ref_gs(m, log_q_prior, max_sweeps=64, tol=1e-13):
+            w = np.exp(log_q_prior - _lse(log_q_prior, axis=1, keepdims=True))
+            eb = (w * m._eps_array[np.newaxis, :]).sum(axis=1)
+            for _ in range(max_sweeps):
+                prev = eb.copy()
+                for k in range(m.K):
+                    coup = ref_coupling(m, eb, k)
+                    lq = log_q_prior[k] - np.log(coup)
+                    ww = np.exp(lq - _lse(lq))
+                    eb[k] = float((ww * m._eps_array).sum())
+                if np.max(np.abs(eb - prev)) < tol:
+                    break
+            return eb
+
+        def run(orders, g, patched, N=1200):
+            rng = np.random.default_rng(0)
+            m = VariationalLegendreJumper(
+                orders=orders, epsilon_grid=np.linspace(-0.5, 0.5, g), J=0.01,
+                store_p_values=False,
+            )
+            if not patched:
+                m._marginal_coupling = lambda eb, k: ref_coupling(m, eb, k)
+                m._consensus_gauss_seidel = lambda lq: ref_gs(m, lq)
+            for p in rng.uniform(0, 1, N):
+                m.update(float(p))
+            return np.asarray(m.log_martingale_values, dtype=float)
+
+        for orders, g in (([1, 2, 3], 5), ([1, 2, 3, 4], 11), ([1, 2, 3, 4, 5], 5),
+                          ([1, 2, 3], 21), ([1, 2, 3, 4], 21)):
+            a = run(orders, g, patched=False)
+            b = run(orders, g, patched=True)
+            assert np.allclose(a, b, rtol=0, atol=1e-9), (
+                f"g={g} orders={orders} max trajectory drift "
+                f"{np.max(np.abs(a - b))}"
+            )
+
+    def test_no_coupling_short_circuit(self):
+        """|K| <= 2: coupling is identically one and the solver is one sweep."""
+        vlj = VariationalLegendreJumper(orders=[1, 2], J=0.1, store_p_values=False)
+        assert np.allclose(vlj._marginal_coupling(np.array([0.1, 0.2]), 0), 1.0)
+        lp = np.log(np.full((vlj.K, vlj.g), 1.0 / vlj.g))
+        eb = vlj._consensus_gauss_seidel(lp)
+        assert np.allclose(eb, 0.0, atol=1e-12)  # prior mean on symmetric grid
+
+
+# ---------------------------------------------------------------------------
 # OptimisticFTRLBarrierLegendreMartingale tests
 # ---------------------------------------------------------------------------
 

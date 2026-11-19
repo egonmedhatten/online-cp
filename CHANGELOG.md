@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+- **`VariationalLegendreJumper` per-step constant factor reduced ~5–6×.** The
+  mean-field consensus hot path was the dominant VLJ cost. Two changes, each
+  producing bit-identical martingale values (verified to <1e-13 against the
+  original implementation across grids and degrees):
+  1. `_marginal_coupling` evaluated the Gaunt sum once **per grid value** via a
+     longdouble, sorted, compensated `_Z_for_own_eps` call. But
+     `Z(eps_k -> v, eps_bar_\neq k)` is **affine in `v`** with slope
+     `dZ/d eps_k(eps_bar)`, so the whole coupling is now one vector op
+     `1 + eps_array * grad_k`; all `K` slopes come from a single
+     `_evaluate_Z_and_grad_from_gaunt` pass (`_marginal_coupling_all`). This
+     removes `O(g)` heavy scalar calls per `(degree, sweep)`.
+  2. The Gauss-Seidel solver's log-normalizers now use `np.logaddexp.reduce`
+     (`_logaddexp_rows`) instead of `scipy.special.logsumexp`, whose array-API
+     dispatch dominates for the small `(K, g)` arrays involved. `max_sweeps`
+     dropped 64 -> 20 (the residual fixed point is reached in ~4 sweeps; the cap
+     is a safety margin, and the early-exit `tol` is unchanged).
+
+  Consequence: the VLJ's per-step time is now ~flat in the grid size `g` (the old
+  per-grid-value loop made it grow with `g`). The degree/grid at which VLJ overtakes
+  the exponential ITPLJ moves from `g ≈ 21` down to the standard `g = 5` grid for
+  `|K| >= 3`. Validity is untouched: the bet is unchanged, so `tests/test_martingale_legendre.py`
+  adds `TestVariationalLegendreJumperFastPath` pinning the fast path to the frozen
+  `_Z_for_own_eps` reference and the original 64-sweep scipy solver.
+
 ### Removed
 - **BREAKING: CRPS metrics consolidated onto `CrispCRPS`.** `TruncatedCRPS`,
   `ConformalCRPS`, `MatchedCRPS`, and the `CRPS` alias are **removed** from

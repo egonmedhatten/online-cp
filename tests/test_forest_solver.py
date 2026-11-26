@@ -114,11 +114,46 @@ class TestForestSolverKernels:
             summaries, n=2, M=1
         )
 
-        np.testing.assert_array_equal(vertices, [0.0])
+        assert len(vertices) == 0
         assert _eval_test_score_numba(m_arr, S_arr, 4.0, 1) == 0.0
         assert _eval_train_score_numba(
             m_arr, S_arr, in_leaf, base_ncm, y_train, 4.0, 1, 1
         ) == 0.8
+
+        # All-empty test leaves: constant p-value returns (-inf, inf) or empty
+        # depending on tau and epsilon.
+        # Here alpha_1=0.2, alpha_2=0.8, alpha_n=0 => gt=2, eq=0, p=(2 + tau)/3.
+        intervals_all, _ = forest_sweepline_solver(
+            summaries, y_train, epsilon=0.1, tau=0.5, n=2, M=1, return_exact=True
+        )
+        assert intervals_all == [(-np.inf, np.inf)]
+        intervals_empty, _ = forest_sweepline_solver(
+            summaries, y_train, epsilon=0.95, tau=0.5, n=2, M=1, return_exact=True
+        )
+        assert intervals_empty == []
+
+    def test_flat_zero_segment_and_mixed_empty_leaves(self):
+        # Two trees, one with m=1 holding point 0 (y_0=1.0), one empty.
+        # For point 0: alpha_0(y) = 0.5*(|y - 1|/2 + 0.0) and alpha_n(y) = 0.5*(|y - 1|/2 + 0),
+        # so D_0(y) == 0 identically for all y (permanent flat zero-segment).
+        y_train = np.array([1.0, 5.0])
+        summaries = [
+            (np.array([0.0, 4.0]), np.array([0], dtype=np.int64), 1.0),
+            (np.array([0.0, 2.0]), np.array([], dtype=np.int64), 0.0),
+        ]
+        # At y=1.0: alpha_n = 0, alpha_0 = 0 (tie), alpha_1 = 3.0 (>0).
+        # p(1.0) = (1 + tau*(1 + 1)) / 3. For tau=0.5, p(1.0) = 2/3.
+        # Outside y in [-11, 13]: alpha_1 = 3.0 > alpha_n(y) = |y-1|/4 => R \ (-11, 13) has alpha_1 < alpha_n.
+        intervals, _ = forest_sweepline_solver(
+            summaries, y_train, epsilon=0.5, tau=0.5, n=2, M=2, return_exact=True
+        )
+        assert len(intervals) == 1
+        np.testing.assert_allclose(intervals[0], (-11.0, 13.0))
+        # Above 2/3 (e.g. eps=0.7), neither cell nor tie qualifies => empty.
+        intervals_hi, _ = forest_sweepline_solver(
+            summaries, y_train, epsilon=0.7, tau=0.5, n=2, M=2, return_exact=True
+        )
+        assert intervals_hi == []
 
     def test_finds_ensemble_score_crossings(self):
         """Test that the new solver finds ALL roots including infinite tail crossings."""

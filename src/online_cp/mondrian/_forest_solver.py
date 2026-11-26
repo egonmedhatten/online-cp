@@ -86,95 +86,414 @@ def _eval_train_score_numba(
 
 
 @njit(fastmath=True)
-def _find_all_roots_compiled(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, test_vertices, M, n):
-    """Finds all zero-crossings, properly resolving the infinite tails for outside points."""
-    max_roots = 4 * M * n + 2 * n
-    roots_y = np.empty(max_roots, dtype=np.float64)
-    roots_i = np.empty(max_roots, dtype=np.int64)
-    num_roots = 0
+def _coalesce_pairs(vals, jumps, n_items):
+    """Sort ``(vals[:n_items], jumps[:n_items])`` by value and merge ties within 1e-11."""
+    if n_items == 0:
+        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64), 0
+    order = np.argsort(vals[:n_items])
+    u_v = np.empty(n_items, dtype=np.float64)
+    u_j = np.empty(n_items, dtype=np.float64)
+    idx0 = order[0]
+    u_v[0] = vals[idx0]
+    u_j[0] = jumps[idx0]
+    count = 1
+    for k in range(1, n_items):
+        idx = order[k]
+        v = vals[idx]
+        j = jumps[idx]
+        if v - u_v[count - 1] <= 1e-11:
+            u_j[count - 1] += j
+        else:
+            u_v[count] = v
+            u_j[count] = j
+            count += 1
+    return u_v, u_j, count
 
-    num_test = len(test_vertices)
-    kinks = np.empty(num_test + M, dtype=np.float64)
+
+@njit(fastmath=True)
+def _emit_event(events_y, events_i, events_state_after, num_events, y_val, pt_idx, state_after):
+    """Append event, coalescing consecutive events for the same point within 1e-11."""
+    if num_events > 0 and events_i[num_events - 1] == pt_idx and abs(y_val - events_y[num_events - 1]) <= 1e-11:
+        events_state_after[num_events - 1] = state_after
+        return num_events
+    events_y[num_events] = y_val
+    events_i[num_events] = pt_idx
+    events_state_after[num_events] = state_after
+    return num_events + 1
+
+
+@njit(fastmath=True)
+def _find_all_events_compiled(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, M, n):
+    """Find all critical zero-crossing and zero-touching events with O(1)-per-kink walks.
+
+    Precomputes the convex piecewise-linear profile of alpha_n(y) in O(M log M),
+    handles strictly outside points (c_i = 0) in O(log M) via binary search, and
+    merges pre-sorted test vertices with each inside point's c_i vertices while
+    maintaining running slope and value in O(1) per kink.
+    """
+    max_events = 4 * M * n + 2 * n
+    events_y = np.empty(max_events, dtype=np.float64)
+    events_i = np.empty(max_events, dtype=np.int64)
+    events_state_after = np.empty(max_events, dtype=np.int8)
+    init_state = np.zeros(n, dtype=np.int8)
+    num_events = 0
+
+    # Collect active test-leaf vertices and slopes once in O(M log M)
+    raw_tv = np.empty(M, dtype=np.float64)
+    raw_tj = np.empty(M, dtype=np.float64)
+    n_active = 0
+    A_n_left = 0.0
+    for m in range(M):
+        mm = m_arr[m]
+        if mm > 0.0:
+            raw_tv[n_active] = S_arr[m] / mm
+            raw_tj[n_active] = -(2.0 * mm) / (M * (mm + 1.0))  # negative in D_i = alpha_i - alpha_n
+            A_n_left -= mm / (M * (mm + 1.0))
+            n_active += 1
+
+    # All-empty test leaves: alpha_n(y) == 0 everywhere, D_i(y) is constant.
+    if n_active == 0:
+        for i in range(n):
+            val = 0.0
+            for m in range(M):
+                val += base_ncm_matrix[m, i]
+            val /= M
+            if val > 1e-11:
+                init_state[i] = 1
+            elif val < -1e-11:
+                init_state[i] = -1
+            else:
+                init_state[i] = 0
+        return events_y[:0], events_i[:0], events_state_after[:0], init_state
+
+    tv, tj, U = _coalesce_pairs(raw_tv, raw_tj, n_active)
+
+    # Precompute alpha_n(y) profile at vertices u_0 < ... < u_{U-1}
+    an_vals = np.empty(U, dtype=np.float64)
+    an_slopes = np.empty(U + 1, dtype=np.float64)  # an_slopes[0] = A_n_left; an_slopes[k+1] on (u_k, u_{k+1})
+    an_slopes[0] = A_n_left
+    an_vals[0] = _eval_test_score_numba(m_arr, S_arr, tv[0], M)
+    for k in range(U):
+        an_slopes[k + 1] = an_slopes[k] - tj[k]
+        if k + 1 < U:
+            an_vals[k + 1] = an_vals[k] + an_slopes[k + 1] * (tv[k + 1] - tv[k])
+
+    # Locate minimum of convex alpha_n: strictly decreasing on (-inf, u_{j_lo}],
+    # possibly flat on [u_{j_lo}, u_{j_hi}], strictly increasing on [u_{j_hi}, +inf)
+    j_lo = 0
+    while j_lo < U - 1 and an_slopes[j_lo + 1] < -1e-12:
+        j_lo += 1
+    j_hi = j_lo
+    if abs(an_slopes[j_lo + 1]) <= 1e-12 and j_lo + 1 < U:
+        j_hi = j_lo + 1
+    an_min = an_vals[j_lo]
+
+    # Scratch arrays for inside-point vertices & merged kinks
+    raw_iv = np.empty(M, dtype=np.float64)
+    raw_ij = np.empty(M, dtype=np.float64)
+    merged_v = np.empty(U + M, dtype=np.float64)
+    merged_j = np.empty(U + M, dtype=np.float64)
 
     for i in range(n):
-        num_kinks = num_test
-        for k in range(num_test):
-            kinks[k] = test_vertices[k]
-
+        c_i = 0
+        out_sum = 0.0
+        A_i_left = 0.0
         for m in range(M):
             if in_leaf_mask[m, i]:
-                kinks[num_kinks] = (m_arr[m] + 1.0) * y_train[i] - S_arr[m]
-                num_kinks += 1
+                mm = m_arr[m]
+                raw_iv[c_i] = (mm + 1.0) * y_train[i] - S_arr[m]
+                raw_ij[c_i] = 2.0 / (M * (mm + 1.0))
+                A_i_left -= 1.0 / (M * (mm + 1.0))
+                c_i += 1
+            else:
+                out_sum += base_ncm_matrix[m, i]
+        alpha_out = out_sum / M
 
-        # Sort and deduplicate kinks
-        kinks_view = np.sort(kinks[:num_kinks])
-        unique_kinks = np.empty(num_kinks, dtype=np.float64)
-        unique_kinks[0] = kinks_view[0]
-        num_unique = 1
-        for k in range(1, num_kinks):
-            if kinks_view[k] - unique_kinks[num_unique - 1] > 1e-11:
-                unique_kinks[num_unique] = kinks_view[k]
-                num_unique += 1
+        # Fast path for strictly outside points (c_i == 0): O(log M) binary search on alpha_n
+        if c_i == 0:
+            init_state[i] = -1  # alpha_n(y) -> +inf while alpha_i(y) = alpha_out
+            if alpha_out < an_min - 1e-11:
+                continue
+            if abs(alpha_out - an_min) <= 1e-11:
+                if j_hi > j_lo:
+                    num_events = _emit_event(events_y, events_i, events_state_after, num_events, tv[j_lo], i, 0)
+                    num_events = _emit_event(events_y, events_i, events_state_after, num_events, tv[j_hi], i, -1)
+                else:
+                    num_events = _emit_event(events_y, events_i, events_state_after, num_events, tv[j_lo], i, -1)
+                continue
 
-        # 1. Check Left Infinite Ray (-inf, k0]
-        k0 = unique_kinks[0]
-        D0 = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, k0, i, M) - \
-             _eval_test_score_numba(m_arr, S_arr, k0, M)
+            # Left root r_L < tv[j_lo]
+            if alpha_out >= an_vals[0] - 1e-11:
+                if abs(alpha_out - an_vals[0]) <= 1e-11:
+                    r_L = tv[0]
+                else:
+                    r_L = tv[0] + (alpha_out - an_vals[0]) / an_slopes[0]
+            else:
+                lo_idx = 0
+                hi_idx = j_lo - 1
+                while lo_idx < hi_idx:
+                    mid = (lo_idx + hi_idx) // 2
+                    if an_vals[mid + 1] > alpha_out:
+                        lo_idx = mid + 1
+                    else:
+                        hi_idx = mid
+                if abs(alpha_out - an_vals[lo_idx]) <= 1e-11:
+                    r_L = tv[lo_idx]
+                elif abs(alpha_out - an_vals[lo_idx + 1]) <= 1e-11:
+                    r_L = tv[lo_idx + 1]
+                else:
+                    r_L = tv[lo_idx] + (alpha_out - an_vals[lo_idx]) / an_slopes[lo_idx + 1]
+            num_events = _emit_event(events_y, events_i, events_state_after, num_events, r_L, i, 1)
 
-        if abs(D0) <= 1e-11:
-            roots_y[num_roots] = k0
-            roots_i[num_roots] = i
-            num_roots += 1
+            # Right root r_R > tv[j_hi]
+            if alpha_out >= an_vals[U - 1] - 1e-11:
+                if abs(alpha_out - an_vals[U - 1]) <= 1e-11:
+                    r_R = tv[U - 1]
+                else:
+                    r_R = tv[U - 1] + (alpha_out - an_vals[U - 1]) / an_slopes[U]
+            else:
+                lo_idx = j_hi
+                hi_idx = U - 2
+                while lo_idx < hi_idx:
+                    mid = (lo_idx + hi_idx) // 2
+                    if an_vals[mid + 1] < alpha_out:
+                        lo_idx = mid + 1
+                    else:
+                        hi_idx = mid
+                if abs(alpha_out - an_vals[lo_idx]) <= 1e-11:
+                    r_R = tv[lo_idx]
+                elif abs(alpha_out - an_vals[lo_idx + 1]) <= 1e-11:
+                    r_R = tv[lo_idx + 1]
+                else:
+                    r_R = tv[lo_idx] + (alpha_out - an_vals[lo_idx]) / an_slopes[lo_idx + 1]
+            num_events = _emit_event(events_y, events_i, events_state_after, num_events, r_R, i, -1)
+            continue
+
+        # Inside point (c_i >= 1): sort c_i vertices, merge with U test vertices, walk in O(1) per kink
+        iv, ij, W = _coalesce_pairs(raw_iv, raw_ij, c_i)
+
+        # Linear two-pointer merge of (tv[:U], tj[:U]) and (iv[:W], ij[:W])
+        p_t = 0
+        p_w = 0
+        K_i = 0
+        while p_t < U and p_w < W:
+            vt = tv[p_t]
+            vw = iv[p_w]
+            if abs(vt - vw) <= 1e-11:
+                merged_v[K_i] = 0.5 * (vt + vw) if vt != vw else vt
+                merged_j[K_i] = tj[p_t] + ij[p_w]
+                K_i += 1
+                p_t += 1
+                p_w += 1
+            elif vt < vw:
+                merged_v[K_i] = vt
+                merged_j[K_i] = tj[p_t]
+                K_i += 1
+                p_t += 1
+            else:
+                merged_v[K_i] = vw
+                merged_j[K_i] = ij[p_w]
+                K_i += 1
+                p_w += 1
+        while p_t < U:
+            merged_v[K_i] = tv[p_t]
+            merged_j[K_i] = tj[p_t]
+            K_i += 1
+            p_t += 1
+        while p_w < W:
+            merged_v[K_i] = iv[p_w]
+            merged_j[K_i] = ij[p_w]
+            K_i += 1
+            p_w += 1
+
+        s_curr = A_i_left - A_n_left
+        z0 = merged_v[0]
+        D_curr = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, z0, i, M) - \
+                 _eval_test_score_numba(m_arr, S_arr, z0, M)
+
+        # Left infinite ray (-inf, z0)
+        if abs(s_curr) <= 1e-12:
+            if abs(D_curr) <= 1e-11:
+                init_state[i] = 0
+            elif D_curr > 0.0:
+                init_state[i] = 1
+            else:
+                init_state[i] = -1
+            state_before = init_state[i]
         else:
-            D_m1 = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, k0 - 1.0, i, M) - \
-                   _eval_test_score_numba(m_arr, S_arr, k0 - 1.0, M)
-            slope_left = D0 - D_m1
-            # If line points toward zero on the left ray, it crosses
-            if abs(slope_left) > 1e-12 and (D0 * slope_left > 0):
-                r = k0 - D0 / slope_left
-                if num_roots == 0 or roots_i[num_roots-1] != i or abs(roots_y[num_roots-1] - r) > 1e-11:
-                    roots_y[num_roots] = r
-                    roots_i[num_roots] = i
-                    num_roots += 1
+            init_state[i] = 1 if s_curr < 0.0 else -1
+            if abs(D_curr) > 1e-11 and (D_curr * s_curr > 0.0):
+                r = z0 - D_curr / s_curr
+                state_seg = 1 if s_curr > 0.0 else -1
+                num_events = _emit_event(events_y, events_i, events_state_after, num_events, r, i, state_seg)
+                state_before = state_seg
+            else:
+                state_before = init_state[i]
 
-        # 2. Check Between Known Kinks
-        D_a = D0
-        for j in range(num_unique - 1):
-            a = unique_kinks[j]
-            b = unique_kinks[j+1]
-            D_b = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, b, i, M) - \
-                  _eval_test_score_numba(m_arr, S_arr, b, M)
+        # Walk kinks z_0 .. z_{K_i - 1} in O(1) per kink
+        for j in range(K_i):
+            zj = merged_v[j]
+            s_next = s_curr + merged_j[j]
+            if j < K_i - 1:
+                z_next = merged_v[j + 1]
+                D_next = D_curr + s_next * (z_next - zj)
+                # Refresh exact value only when near zero (O(1) amortized) to prevent drift
+                if abs(D_next) <= 1e-9:
+                    D_next = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, z_next, i, M) - \
+                             _eval_test_score_numba(m_arr, S_arr, z_next, M)
 
-            if abs(D_b) <= 1e-11:
-                if num_roots == 0 or roots_i[num_roots-1] != i or abs(roots_y[num_roots-1] - b) > 1e-11:
-                    roots_y[num_roots] = b
-                    roots_i[num_roots] = i
-                    num_roots += 1
-            elif D_a * D_b < 0:
-                r = a - D_a * (b - a) / (D_b - D_a)
-                if num_roots == 0 or roots_i[num_roots-1] != i or abs(roots_y[num_roots-1] - r) > 1e-11:
-                    roots_y[num_roots] = r
-                    roots_i[num_roots] = i
-                    num_roots += 1
+                if abs(D_curr) <= 1e-11:
+                    if abs(D_next) <= 1e-11:
+                        state_seg = 0
+                    elif D_next > 1e-11:
+                        state_seg = 1
+                    else:
+                        state_seg = -1
+                    if state_before != 0 or state_seg != 0:
+                        num_events = _emit_event(events_y, events_i, events_state_after, num_events, zj, i, state_seg)
+                else:
+                    if abs(D_next) <= 1e-11:
+                        state_seg = 1 if D_curr > 0.0 else -1
+                    elif D_curr * D_next < 0.0:
+                        r = zj - D_curr * (z_next - zj) / (D_next - D_curr)
+                        state_seg = 1 if D_next > 0.0 else -1
+                        num_events = _emit_event(events_y, events_i, events_state_after, num_events, r, i, state_seg)
+                    else:
+                        state_seg = 1 if D_curr > 0.0 else -1
 
-            D_a = D_b
+                state_before = state_seg
+                s_curr = s_next
+                D_curr = D_next
+            else:
+                # Right infinite ray (z_{K_i - 1}, +inf)
+                if abs(D_curr) <= 1e-11:
+                    if abs(s_next) <= 1e-12:
+                        state_seg = 0
+                    elif s_next > 0.0:
+                        state_seg = 1
+                    else:
+                        state_seg = -1
+                    if state_before != 0 or state_seg != 0:
+                        num_events = _emit_event(events_y, events_i, events_state_after, num_events, zj, i, state_seg)
+                else:
+                    if abs(s_next) > 1e-12 and (D_curr * s_next < 0.0):
+                        r = zj - D_curr / s_next
+                        state_seg = 1 if s_next > 0.0 else -1
+                        num_events = _emit_event(events_y, events_i, events_state_after, num_events, r, i, state_seg)
 
-        # 3. Check Right Infinite Ray [k_last, inf)
-        k_last = unique_kinks[num_unique - 1]
-        D_last = D_a
-        if abs(D_last) > 1e-11:
-            D_p1 = _eval_train_score_numba(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, k_last + 1.0, i, M) - \
-                   _eval_test_score_numba(m_arr, S_arr, k_last + 1.0, M)
-            slope_right = D_p1 - D_last
-            # If line points toward zero on the right ray, it crosses
-            if abs(slope_right) > 1e-12 and (D_last * slope_right < 0):
-                r = k_last - D_last / slope_right
-                if num_roots == 0 or roots_i[num_roots-1] != i or abs(roots_y[num_roots-1] - r) > 1e-11:
-                    roots_y[num_roots] = r
-                    roots_i[num_roots] = i
-                    num_roots += 1
+    return events_y[:num_events], events_i[:num_events], events_state_after[:num_events], init_state
 
-    return roots_y[:num_roots], roots_i[:num_roots]
+
+@njit(fastmath=True)
+def _find_all_roots_compiled(m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, test_vertices, M, n):
+    """Find all zero-crossings and zero-touching kinks using O(1)-per-kink walks."""
+    events_y, events_i, _events_sa, _init_state = _find_all_events_compiled(
+        m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train, M, n
+    )
+    return events_y, events_i
+
+
+@njit(fastmath=True)
+def _extract_intervals_from_events(events_y, events_i, events_state_after, init_state, n, tau, epsilon):
+    """O(Mn log(Mn)) event-driven sweepline updating rank tallies in O(1) per event."""
+    num_events = len(events_y)
+    if num_events > 0:
+        sort_idx = np.argsort(events_y)
+        events_y = events_y[sort_idx]
+        events_i = events_i[sort_idx]
+        events_state_after = events_state_after[sort_idx]
+
+    state = init_state.copy()
+    gt_count = 0
+    eq_count = 0
+    for i in range(n):
+        if state[i] == 1:
+            gt_count += 1
+        elif state[i] == 0:
+            eq_count += 1
+
+    p_init = (gt_count + tau * (eq_count + 1.0)) / (n + 1.0)
+
+    if num_events == 0:
+        if p_init > epsilon:
+            res = np.empty((1, 2), dtype=np.float64)
+            res[0, 0] = -np.inf
+            res[0, 1] = np.inf
+            return res, np.empty(0, dtype=np.float64)
+        return np.empty((0, 2), dtype=np.float64), np.empty(0, dtype=np.float64)
+
+    intervals = np.empty((num_events + 2, 2), dtype=np.float64)
+    num_intervals = 0
+    inside = p_init > epsilon
+    current_lo = -np.inf if inside else 0.0
+
+    idx = 0
+    while idx < num_events:
+        r = events_y[idx]
+        end_idx = idx
+        while end_idx < num_events and abs(events_y[end_idx] - r) <= 1e-11:
+            end_idx += 1
+
+        # 1. State exactly AT r (every event at r has D_i(r) == 0)
+        for k in range(idx, end_idx):
+            i = events_i[k]
+            old_s = state[i]
+            if old_s != 0:
+                if old_s == 1:
+                    gt_count -= 1
+                eq_count += 1
+                state[i] = 0
+
+        p_root = (gt_count + tau * (eq_count + 1.0)) / (n + 1.0)
+        if p_root > epsilon:
+            if not inside:
+                current_lo = r
+                inside = True
+        else:
+            if inside:
+                intervals[num_intervals, 0] = current_lo
+                intervals[num_intervals, 1] = r
+                num_intervals += 1
+                inside = False
+
+        # 2. State immediately AFTER r in O(1) using precomputed transition flags
+        for k in range(idx, end_idx):
+            i = events_i[k]
+            new_s = events_state_after[k]
+            old_s = state[i]
+            if old_s != new_s:
+                if old_s == 1:
+                    gt_count -= 1
+                elif old_s == 0:
+                    eq_count -= 1
+
+                if new_s == 1:
+                    gt_count += 1
+                elif new_s == 0:
+                    eq_count += 1
+
+                state[i] = new_s
+
+        p_after = (gt_count + tau * (eq_count + 1.0)) / (n + 1.0)
+        if p_after > epsilon:
+            if not inside:
+                current_lo = r
+                inside = True
+        else:
+            if inside:
+                intervals[num_intervals, 0] = current_lo
+                intervals[num_intervals, 1] = r
+                num_intervals += 1
+                inside = False
+
+        idx = end_idx
+
+    if inside:
+        intervals[num_intervals, 0] = current_lo
+        intervals[num_intervals, 1] = np.inf
+        num_intervals += 1
+
+    return intervals[:num_intervals], np.unique(events_y)
 
 
 @njit(fastmath=True)
@@ -328,10 +647,11 @@ def _build_solver_arrays(summaries, n, M):
         if m > 0:
             test_kinks.append(S_arr[tree_idx] / m)
             in_leaf_mask[tree_idx, leaf_indices] = True
-        else:
-            test_kinks.append(0.0)
 
-    test_vertices = np.unique(np.array(test_kinks, dtype=np.float64))
+    if test_kinks:
+        test_vertices = np.unique(np.array(test_kinks, dtype=np.float64))
+    else:
+        test_vertices = np.empty(0, dtype=np.float64)
 
     return (
         np.ascontiguousarray(m_arr),
@@ -359,15 +679,15 @@ def forest_sweepline_solver(
         S_arr,
         in_leaf_mask,
         base_ncm_matrix,
-        test_vertices,
+        _test_vertices,
     ) = _build_solver_arrays(summaries, n, M)
 
-    roots_y, roots_i = _find_all_roots_compiled(
-        m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train_64, test_vertices, M, n
+    events_y, events_i, events_sa, init_state = _find_all_events_compiled(
+        m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train_64, M, n
     )
 
-    intervals_arr, sorted_roots = _extract_intervals_robust(
-        roots_y, roots_i, m_arr, S_arr, in_leaf_mask, base_ncm_matrix, y_train_64, M, n, tau, epsilon
+    intervals_arr, sorted_roots = _extract_intervals_from_events(
+        events_y, events_i, events_sa, init_state, n, tau, epsilon
     )
 
     if intervals_arr.shape[0] == 0:

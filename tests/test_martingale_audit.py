@@ -371,3 +371,118 @@ class TestSimpleMixtureMartingale:
         assert m.M > 1.0, (
             f"Simple mixture should grow on a small p-value, got M_1 = {m.M}"
         )
+
+    def test_first_step_bet_is_vovk_wang_closed_form(self):
+        r"""At $n = 0$ the exposed bet must be the *unconditional* mixture of the
+        power betting functions,
+
+        $$f(p) = \int_0^1 \kappa\,p^{\kappa - 1}\,d\kappa
+               = \frac{1 - p + p \log p}{p\,(-\log p)^2},$$
+
+        the closed form of Vovk & Wang ("E-values: calibration, combination and
+        applications").  This is the $n = 0$ special case of the general bet
+        $b_n(p) = M_{n + 1} / M_n$: with an empty product there is no shared
+        $\kappa$ to couple the factors, so the capital ratio collapses to $f$.
+        For $n \ge 1$ the bet depends on the accumulated
+        $b = -\sum_i \log p_i$ and is *not* $f(p)$ (the integral does not
+        distribute over the product).
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        def f(p):
+            L = -math.log(p)
+            return (1 - p + p * math.log(p)) / (p * L * L)
+
+        # The bet must be exposed *at construction*, without an update() first.
+        m = SimpleMixtureMartingale()
+        assert m.n == 0
+        for p in [1e-4, 1e-3, 0.01, 0.1, 0.3, 0.5, 0.9]:
+            assert np.isclose(float(m.b_n(p)), f(p), rtol=1e-9), (
+                f"b_n({p}) = {float(m.b_n(p))} != f({p}) = {f(p)} at n=0"
+            )
+
+        # M_1 must equal f(p_1) exactly (single observation, b = -log p).
+        for p in [1e-4, 0.01, 0.1, 0.5, 0.9]:
+            m1 = SimpleMixtureMartingale()
+            m1.update(p)
+            assert np.isclose(m1.M, f(p), rtol=1e-9), (
+                f"M_1 = {m1.M} != f({p}) = {f(p)}"
+            )
+
+    def test_first_step_cdf_is_closed_form(self):
+        r"""At $n = 0$ the exposed CDF must be $\int_0^p f = (1 - p) / (-\log p)$.
+
+        Regression guard: ``_compute_logM`` used to short-circuit on ``n == 0``
+        and return $\log M_0 = 0$.  That is right for the genuine $M_0 = 1$
+        case ($b = 0$), but ``B_n`` evaluates $M_0$ at the *shifted* argument
+        $\varnothing + \log p$, where $M_0 = (e^b - 1) / b \ne 1$.  The stale
+        guard made ``B_n`` fall back to the identity $B_n(p) = p$.
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        m = SimpleMixtureMartingale()
+        for p in [0.01, 0.1, 0.3, 0.5, 0.8, 0.95]:
+            expected = (1 - p) / (-math.log(p))
+            assert np.isclose(float(m.B_n(p)), expected, rtol=1e-9), (
+                f"B_n({p}) = {float(m.B_n(p))} != (1-p)/(-log p) = {expected}"
+            )
+        assert m.B_n(0.0) == 0.0
+        assert abs(m.B_n(1.0) - 1.0) < 1e-12
+
+    def test_M0_shifted_argument_formula(self):
+        r"""``_compute_logM(0, L)`` must give $\log((e^b - 1)/b)$, $b = -L$.
+
+        $M_0$ is not the constant $1$ once its argument is shifted: $M_0(b) =
+        \int_0^1 e^{-b\varepsilon}d\varepsilon = (1 - e^{-b})/b$, and the
+        exposed $\exp(b)\,M_0(b_{-\log p}) / M_0(b)$ is what makes $B_n$ exact.
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        m = SimpleMixtureMartingale()
+        # Genuine M_0 (no observations, unshifted) is 1.
+        assert m._compute_logM(0, 0.0) == 0.0
+        for b in [0.5, 2.0, 5.0, 20.0]:
+            got = math.exp(m._compute_logM(0, -b))
+            assert np.isclose(got, (math.exp(b) - 1) / b, rtol=1e-9), (
+                f"M_0(b={b}) = {got} != (e^b - 1)/b = {(math.exp(b) - 1) / b}"
+            )
+
+    def test_mixture_does_not_factorise(self):
+        r"""$\int_0^1 \prod_i f_\kappa(p_i)\,d\kappa \ne \prod_i \int_0^1
+        f_\kappa(p_i)\,d\kappa$ for $n \ge 2$.
+
+        Pins down *why* the Vovk--Wang $f(p)$ is only the $n = 0$ bet: the
+        simple mixture draws a single shared $\kappa$ for the whole sequence,
+        so the factors are coupled and the integral cannot be pulled through
+        the product.  (The factored product $\prod_i f(p_i)$ is a *different*,
+        also-valid martingale whose bet is memoryless.)
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        def f(p):
+            L = -math.log(p)
+            return (1 - p + p * math.log(p)) / (p * L * L)
+
+        p1, p2 = 0.05, 0.3
+        m = SimpleMixtureMartingale()
+        m.update(p1)
+        m.update(p2)
+        assert not np.isclose(m.M, f(p1) * f(p2), rtol=1e-6), (
+            "simple mixture wrongly factorises into the product of marginals"
+        )

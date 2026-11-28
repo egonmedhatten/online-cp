@@ -205,6 +205,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SimpleMixtureMartingale` exposed the wrong betting/protection functions
+    before the first `update()`.** Three related defects, none of which touched
+    the capital trajectory (`M_n` was always correct, since `_step` recomputes
+    from the sufficient statistics `(n, sum_log_p)`):
+    1. `__init__` never called `_update_exposed_functions()` (unlike
+       `PluginMartingale`), so reading `b_n`/`B_n` on a freshly constructed
+       instance returned the base-class defaults (uniform `1.0` / identity)
+       rather than the true first-step bet.
+    2. `_compute_logM` short-circuited on `n == 0` and returned `0.0`.  That is
+       correct for the genuine `M_0 = 1` case (`sum_log_p == 0`), but `B_n`
+       evaluates `M_0` at the *shifted* argument `sum_log_p + log p`, where
+       `M_0(b) = (exp(b) - 1) / b != 1`.  The stale guard silently replaced the
+       CDF with the identity `B_n(p) = p`.
+    3. The class and `_compute_logM` docstrings called the closed-form factor
+       the "(upper) incomplete gamma".  `gammaln(n + 1) + log(gammainc(n + 1,
+       b))` is `scipy`'s regularized **lower** incomplete gamma, which is the
+       correct one for `int_0^1 eps**n exp(-b eps) d eps`.  The code was right;
+       only the label was wrong.
+    After the fix the exposed bet at `n = 0` is the unconditional mixture of the
+    power betting functions, i.e. the Vovk--Wang closed form `f(p) = int_0^1
+    kappa * p**(kappa - 1) d kappa = (1 - p + p log p) / (p (-log p)**2)`, and
+    the exposed CDF at `n = 0` is its integral `(1 - p) / (-log p)`.  For
+    `n >= 1` the bet is the capital ratio `M_{n+1} / M_n`, which is *not* `f(p)`:
+    the simple mixture draws a single shared `kappa` for the whole sequence, so
+    `int prod_i f_kappa(p_i) d kappa` does not factorise into
+    `prod_i int f_kappa(p_i) d kappa` (the factored product is a *different*,
+    also-valid martingale with a memoryless bet).  Guards:
+    `tests/test_martingale_audit.py::TestSimpleMixtureMartingale`
+    (`test_first_step_bet_is_vovk_wang_closed_form`,
+    `test_first_step_cdf_is_closed_form`, `test_M0_shifted_argument_formula`,
+    `test_mixture_does_not_factorise`).
   - **`SimpleMixtureMartingale` CDF now in closed form; audit verdict corrected.**
     The 2026-11-07 audit originally reported `SimpleMixtureMartingale` as "not a
     valid martingale" (empirical `E[M_1] ~ 0.857`).  That verdict was a false

@@ -350,9 +350,9 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
     Letting ``b = -sum_i log(p_i) >= 0`` this reduces to
 
         M_n = exp(b) * int_0^1 eps**n * exp(-b * eps) d eps
-            = exp(b) * Gamma(n + 1, b) / b**(n + 1),
+            = exp(b) * gamma(n + 1, b) / b**(n + 1),
 
-    where ``Gamma(n + 1, b)`` is the (upper) incomplete gamma function — the
+    where ``gamma(n + 1, b)`` is the (lower) incomplete gamma function — the
     closed form evaluated by ``_compute_logM``.
 
     The simple mixture is a **true martingale** with initial value ``M_0 = 1``:
@@ -391,17 +391,18 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         super().__init__(**kwargs)
         self._n = 0
         self.sum_log_p = 0.0
+        self._update_exposed_functions()
 
     def _compute_logM(self, n, sum_log_p):
         """Compute the log-martingale value from the sufficient statistics.
 
         Evaluates ``log`` of
 
-            ``M_n = exp(b) * Gamma(n + 1, b) / b**(n + 1)``,
+            ``M_n = exp(b) * gamma(n + 1, b) / b**(n + 1)``,
 
-        where ``b = -sum_log_p >= 0`` and ``Gamma`` is the (upper) incomplete
-        gamma function, via the regularized incomplete gamma
-        ``gammainc(n + 1, b)`` and ``gammaln(n + 1)``.
+        where ``b = -sum_log_p >= 0`` and ``gamma`` is the (lower) incomplete
+        gamma function, obtained from ``scipy``'s regularized lower incomplete
+        gamma via ``gammaln(n + 1) + log(gammainc(n + 1, b))``.
 
         Parameters
         ----------
@@ -413,10 +414,11 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         Returns
         -------
         float
-            ``log(M_n)``.  Returns ``0.0`` when ``n == 0`` (``M_0 = 1``).
+            ``log(M_n)``.  Returns ``0.0`` when ``n == 0`` and
+            ``sum_log_p == 0`` (``M_0 = 1``).  The general formula also covers
+            ``n == 0`` with a *shifted* ``sum_log_p`` (as used by the exposed
+            CDF ``B_n``), where ``M_0 = (exp(b) - 1) / b``.
         """
-        if n == 0:
-            return 0.0
         L = sum_log_p
         if np.isclose(L, 0):
             return -np.log(n + 1)

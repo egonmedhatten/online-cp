@@ -205,6 +205,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SleeperStayer` exposed a bet that ignored its own sleeping reserve.** The
+    realised multiplier is `[S_sleep + sum_k S_k bet_k(p)] / [S_sleep + sum_k
+    S_k]`, i.e. the capital-weighted average of the expert bets *together with
+    the sleeping reserve*, which preserves capital and therefore bets the
+    constant `1` (density `1`, CDF `u`).  The exposed `b_n`/`B_n` normalised over
+    the active experts only and dropped the sleeping term, so they disagreed
+    with the realised multiplier whenever the reserve still held capital — which
+    is most of the time for small `R`, where the reserve dominates.  The exposed
+    bet/CDF now weight all capital by `S / M_{n-1}` (sleeping weight `w_sleep`
+    contributes `w_sleep * 1` to `b_n` and `w_sleep * u` to `B_n`).  The capital
+    trajectory `M_n` was always correct.  `tests/test_martingale.py` adds
+    `TestSleeperStayer::test_exposed_bet_faithful_includes_sleeping_reserve`.
   - **`MixtureMartingale` exposed the fixed-weight mixture `sum_k w_k b_k`
     instead of the capital-weighted mixture.** For `M_n = sum_k w_k M_k` the
     next-step multiplier is `sum_k (w_k M_k / sum_j w_j M_j) * b_k(p)`, i.e. the

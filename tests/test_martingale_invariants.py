@@ -74,13 +74,9 @@ from online_cp.martingale import (
 #                                                                              #
 # Confirmed findings (2026-11 audit), each verified against the realised        #
 # trajectory, not just the exposed API:                                         #
-#   SleeperStayer       U4  exposed bet normalises over ACTIVE experts only,    #
-#                          omitting the sleeping reserve that still contributes #
-#                          a factor-1 bet to the realised multiplier.           #
 #   SleeperDrifter      U4  same sleeping-reserve omission as SleeperStayer.    #
 # --------------------------------------------------------------------------- #
 EXPECTED_FAILURES: dict[str, set[str]] = {
-    "SleeperStayer": {"U4"},
     "SleeperDrifter": {"U4"},
 }
 

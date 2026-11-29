@@ -510,6 +510,25 @@ class TestSleeperStayer:
         for x in xs:
             assert m.b_n(x) >= -1e-10
 
+    def test_exposed_bet_faithful_includes_sleeping_reserve(self):
+        """b_n must reproduce M_n / M_{n-1}, counting the sleeping reserve.
+
+        Regression for the 2026-11 audit finding: the exposed bet normalised
+        over the ACTIVE experts only and dropped the sleeping reserve, which
+        preserves capital and so bets the constant 1.  The correct bet is the
+        capital-weighted average over *all* capital, ``w_sleep + sum_k w_k
+        bet_k(p)`` with weights ``S / M_{n-1}``.  For small ``R`` the reserve
+        holds most of the capital, so the omission was a large error.
+        """
+        m = SleeperStayer(R=0.01, G=5)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98, 0.25]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
+
 
 # ─── SleeperDrifter ──────────────────────────────────────────────────────────
 

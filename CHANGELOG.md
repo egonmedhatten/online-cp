@@ -205,6 +205,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SimpleJumper` exposed a betting function that disagreed with its own
+    realised multiplier on an asymmetric expert grid.** Two defects, both masked
+    by the default grid `[-1, -0.5, 0, 0.5, 1]` (symmetric about 0) and neither
+    touching the capital trajectory (`M_n` was always correct, since `_step`
+    recomputes from the per-expert log-wealth):
+    1. `_update_exposed_functions` set the effective slope to
+       `eps_bar = (1 - J) * sum_eps eps * w_eps`, dropping the re-randomised
+       fraction's contribution. The `_step` re-randomisation injects a slope of
+       `J * mean(E)` (the grid mean of the freshly re-randomised `J` fraction),
+       so the exposed `b_n(u) = 1 + eps_bar * (u - 0.5)` under-counted the slope
+       whenever `mean(E) != 0`. The correct slope is
+       `eps_bar = (1 - J) * sum_eps eps * w_eps + J * mean(E)`, which reproduces
+       the realised multiplier `M_n / M_{n-1}` to machine precision on any grid.
+    2. `__init__` never called `_update_exposed_functions()` (unlike
+       `PluginMartingale`), so reading `b_n`/`B_n` on a freshly constructed
+       instance returned the base-class defaults (uniform `1.0` / identity)
+       rather than the true first-step bet.
+    `tests/test_martingale.py` adds
+    `TestSimpleJumperConfigurable::test_exposed_bet_faithful_on_asymmetric_grid`,
+    and the universal harness `tests/test_martingale_invariants.py` now runs the
+    asymmetric grid `E = [0, 0.25, 0.5, 0.75, 1]` through the multiplier-
+    faithfulness invariant (U4).
   - **`SimpleMixtureMartingale` exposed the wrong betting/protection functions
     before the first `update()`.** Three related defects, none of which touched
     the capital trajectory (`M_n` was always correct, since `_step` recomputes

@@ -74,10 +74,6 @@ from online_cp.martingale import (
 #                                                                              #
 # Confirmed findings (2026-11 audit), each verified against the realised        #
 # trajectory, not just the exposed API:                                         #
-#   SimpleJumper_asym   U4  __init__ never exposes the n=0 bet; the uniform     #
-#                          default is only correct for grids symmetric about 0, #
-#                          so an asymmetric grid exposes b_n==1 while the       #
-#                          realised first multiplier is (1 - J*mean(E)).         #
 #   SimpleMixture       U5  b_n clips p at 1e-12 while B_n clips at 1e-300; the #
 #                          density's heavy 1/(p log^2 p) tail means the clip    #
 #                          discards B_n(1e-12) = 1/(12 ln 10) ~= 0.036 of the   #
@@ -94,7 +90,6 @@ from online_cp.martingale import (
 #                          reproduce the realised mixture multiplier.           #
 # --------------------------------------------------------------------------- #
 EXPECTED_FAILURES: dict[str, set[str]] = {
-    "SimpleJumper_asym": {"U4"},
     "SimpleMixtureMartingale": {"U5"},
     "SleeperStayer": {"U4"},
     "SleeperDrifter": {"U4"},

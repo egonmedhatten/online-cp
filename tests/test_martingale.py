@@ -680,6 +680,26 @@ class TestSimpleJumperConfigurable:
             m.update(p)
         assert m.logM > 0
 
+    def test_exposed_bet_faithful_on_asymmetric_grid(self):
+        """The exposed b_n must reproduce the realised multiplier on any grid.
+
+        Regression for the 2026-11 audit finding: the effective slope dropped the
+        re-randomised fraction's grid mean ``J * mean(E)``, and ``__init__`` never
+        exposed the n = 0 bet.  Both are masked by the default grid (symmetric
+        about 0) but break faithfulness on an asymmetric grid.
+        """
+        m = SimpleJumper(J=0.1, E=[0.0, 0.25, 0.5, 0.75, 1.0])
+        # n = 0 bet is exposed (not the base default b_n == 1).  At n = 0 the
+        # wealth weights are uniform, so eps_bar = mean(E) and b_n(0.3) = 0.9.
+        assert m.b_n(0.3) == pytest.approx(1 - np.mean(m.E) * 0.2, rel=1e-9)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
+
 
 class TestShiryaevRobertsRecursive:
     """Tests verifying the O(1) recursive formula matches the naive sum."""

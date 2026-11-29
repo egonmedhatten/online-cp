@@ -985,3 +985,20 @@ class TestCompositeLegendreJumper:
             clj.update(p)
 
         assert clj.logM > 5.0
+
+    def test_exposed_bet_faithful_to_multiplier(self):
+        """The exposed b_n must reproduce the realised multiplier M_n / M_{n-1}.
+
+        Regression for the 2026-11 audit finding: the class had no
+        ``_update_exposed_functions`` override, so it inherited the base no-op
+        and exposed the uniform ``b_n == 1`` / identity ``B_n`` instead of the
+        capital-weighted mixture of the component betting functions.
+        """
+        clj = CompositeLegendreJumper(J=[1e-4, 0.1, 1.0], order=1)
+        prev = clj.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98]:
+            bet = clj.b_n
+            clj.update(p)
+            realised = np.exp(clj.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = clj.logM

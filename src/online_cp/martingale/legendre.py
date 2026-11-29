@@ -1517,3 +1517,31 @@ class CompositeLegendreJumper(ConformalTestMartingale):
 
         log_Ms = np.array([m.logM for m in self._jumpers])
         self.logM = logsumexp(log_Ms) - self._log_n
+
+    def _update_exposed_functions(self):
+        """Set the capital-weighted betting/protection functions.
+
+        The composite is the equal-weight mean ``M_n = (1/K) sum_k M_k``, so its
+        next-step multiplier is
+
+            ``M_n / M_{n-1} = sum_k (M_k / sum_j M_j) * (M_k / M_k^{prev})``
+                            ``= sum_k w_k * b_k(p)``,
+
+        i.e. the *capital-weighted* mixture of the component betting functions,
+        with weights ``w_k = M_k / sum_j M_j`` (the current capitals, which are
+        the wealth weights *before* the next step).  This mirrors
+        :meth:`CompositeJumper._update_exposed_functions`; without it the class
+        inherits the base no-op and exposes the uniform ``b_n == 1`` / identity
+        ``B_n``, which is not the realised multiplier.  (At ``n = 0`` every
+        component bet is ``1``, so the default already agrees and no explicit
+        ``__init__`` exposure is needed.)
+        """
+        log_M_values = [m.logM for m in self._jumpers]
+        log_sum_M = self.logM + self._log_n
+        weights = np.exp(np.array(log_M_values) - log_sum_M)
+
+        current_b_ns = [m.b_n for m in self._jumpers]
+        current_B_ns = [m.B_n for m in self._jumpers]
+
+        self.b_n = lambda u: float(np.dot(weights, [f(u) for f in current_b_ns]))
+        self.B_n = lambda u: float(np.dot(weights, [F(u) for F in current_B_ns]))

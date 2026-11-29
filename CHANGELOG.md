@@ -205,6 +205,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`CompositeLegendreJumper` exposed no betting/protection functions at all.**
+    The class defined `_step` but no `_update_exposed_functions` override, so it
+    inherited the base-class no-op: reading `b_n`/`B_n` returned the uniform
+    default `b_n == 1` / identity `B_n` at every step, even though the realised
+    multiplier `M_n / M_{n-1}` was the capital-weighted mixture of the
+    component bets.  Added the override mirroring
+    `CompositeJumper._update_exposed_functions`: with `M_n = (1/K) sum_k M_k`,
+    the next-step multiplier is `sum_k w_k b_k(p)` where `w_k = M_k / sum_j M_j`
+    are the current capital weights.  (At `n = 0` every component bet is `1`, so
+    the default already agrees and no `__init__` exposure is needed.)  The
+    capital trajectory `M_n` was always correct.  `tests/test_martingale_legendre.py`
+    adds
+    `TestCompositeLegendreJumper::test_exposed_bet_faithful_to_multiplier`.
   - **`SimpleMixtureMartingale.b_n` discarded ~3.6% of its own mass, so
     `int_0^1 b_n dp` was `0.964`, not `1`.** The exposed betting density clipped
     its argument at `p = 1e-12` while the exposed CDF `B_n` clipped at

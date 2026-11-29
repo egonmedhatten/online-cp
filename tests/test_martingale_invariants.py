@@ -47,6 +47,7 @@ import math
 import numpy as np
 import pytest
 from scipy.integrate import quad
+from scipy.stats import binomtest, ttest_1samp
 
 from online_cp.betting import FixedStrategy
 from online_cp.martingale import (
@@ -393,3 +394,86 @@ def test_composite_legendre_capital_closure():
         clj.update(float(p))
         expected = float(np.mean([j.M for j in clj._jumpers]))
         assert clj.M == pytest.approx(expected, rel=1e-9)
+
+
+# --------------------------------------------------------------------------- #
+# Statistical invariants (``@pytest.mark.slow``).                              #
+#                                                                              #
+# U1–U19 are *pathwise* — they hold on every stream.  U9 and U10 are the two   #
+# distributional consequences of the martingale property that can only be      #
+# checked over many i.i.d.-uniform streams (the null).  They are the statistical #
+# mirror of the harness and are excluded from the default lane.                #
+#                                                                              #
+#   U9  FAIRNESS (supermartingale drift).  E[M_n] = 1 exactly, but M_n is far  #
+#       too heavy-tailed for the sample mean to estimate that (the expectation #
+#       is dominated by astronomically rare all-tiny-p paths — e.g. the        #
+#       decreasing-density PluginMartingale has a sample mean ~1e-27).  The    #
+#       light-tailed surrogate is log M_n: by Jensen,                            #
+#           E[log M_n] <= log E[M_n] = 0,                                       #
+#       with strict inequality for any genuinely betting (non-trivial) marting.#
+#       So we assert the sample mean of log M_n is NOT significantly above 0   #
+#       (one-sided t-test).  A martingale that "drifts up" under the null —    #
+#       i.e. over-bets against uniform p-values — is caught here.              #
+#   U10 VILLE.  For a non-negative martingale with M_0 = 1, Ville's inequality #
+#       gives P(sup_k M_k >= c) <= 1/c.  We estimate that probability by the   #
+#       empirical false-alarm rate and run a one-sided exact binomial test of  #
+#       H0: p <= 1/c, requiring it NOT to reject.  A process that is not a     #
+#       valid martingale (inflated wealth) violates this.                      #
+#                                                                              #
+# Seeds, stream length and run counts are fixed so the gates are honest: there #
+# is one test per class per invariant, no peeking, no multiple-testing surface.#
+# --------------------------------------------------------------------------- #
+_STAT_N = 400  # p-values per stream
+_STAT_RUNS = 400  # independent streams
+_STAT_ALPHA = 0.001  # significance level for both gates
+_VILLE_C = 20.0  # Ville threshold; bound is 1/c = 0.05
+
+
+def _run_streams(factory, n, runs, seed):
+    """Return (final logM per stream, Ville-fired flags) over ``runs`` streams."""
+    rng = np.random.default_rng(seed)
+    logMs = np.empty(runs)
+    fired = np.zeros(runs, dtype=bool)
+    for r in range(runs):
+        m = factory()
+        hit = False
+        for _ in range(n):
+            m.update(float(rng.uniform()))
+            if not hit and m.M >= _VILLE_C:
+                hit = True
+        logMs[r] = m.logM
+        fired[r] = hit
+    return logMs, fired
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cls_name", list(REGISTRY))
+def test_fairness_log_mean_nonpositive(cls_name):
+    """U9: under the null the mean log-wealth must not drift above 0."""
+    factory, _opt = REGISTRY[cls_name]
+    logMs, _ = _run_streams(factory, _STAT_N, _STAT_RUNS, seed=20261101)
+    assert np.all(np.isfinite(logMs)), f"{cls_name}: non-finite logM under the null"
+    # One-sided: reject only if the mean log-wealth is significantly ABOVE 0.
+    stat, p_two = ttest_1samp(logMs, 0.0)
+    p_one = p_two / 2.0 if stat > 0 else 1.0 - p_two / 2.0
+    assert p_one > _STAT_ALPHA, (
+        f"{cls_name}: mean logM={logMs.mean():+.3f} is significantly above the "
+        f"fairness bound 0 (one-sided t p={p_one:.2e}); the martingale over-bets "
+        f"against uniform p-values"
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cls_name", list(REGISTRY))
+def test_ville_inequality(cls_name):
+    """U10: the false-alarm rate P(sup_k M_k >= c) must not exceed 1/c."""
+    factory, _opt = REGISTRY[cls_name]
+    _, fired = _run_streams(factory, _STAT_N, _STAT_RUNS, seed=20261102)
+    rejections = int(fired.sum())
+    bound = 1.0 / _VILLE_C
+    result = binomtest(rejections, _STAT_RUNS, bound, alternative="greater")
+    assert result.pvalue > _STAT_ALPHA, (
+        f"{cls_name}: false-alarm rate {rejections / _STAT_RUNS:.3f} significantly "
+        f"exceeds the Ville bound {bound} (binom p={result.pvalue:.2e}); wealth is "
+        f"inflated under the null, so this is not a valid test martingale"
+    )

@@ -205,6 +205,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SimpleMixtureMartingale.b_n` discarded ~3.6% of its own mass, so
+    `int_0^1 b_n dp` was `0.964`, not `1`.** The exposed betting density clipped
+    its argument at `p = 1e-12` while the exposed CDF `B_n` clipped at
+    `p = 1e-300`.  The density has a heavy `1/(p log^2 p)` tail, so
+    `int_0^eps b_n = B_n(eps)` is *not* negligible: `B_n(1e-12) = 1/(12 ln 10)
+    ~= 0.036` of the mass fell below the coarser clip.  Aligning `b_n`'s clip to
+    `B_n`'s `1e-300` recovers it (`int b_n` -> `0.9986`, the residual being the
+    irreducible `B_n(1e-300)`).  The capital trajectory `M_n` was always
+    correct; only the exposed density was mis-normalised.  The universal harness
+    `tests/test_martingale_invariants.py` now enforces `int b_n = 1` (U5) for
+    this class, and `tests/test_martingale.py` adds
+    `TestSimpleMixtureMartingale::test_b_n_integrates_to_one`.
   - **`SimpleJumper` exposed a betting function that disagreed with its own
     realised multiplier on an asymmetric expert grid.** Two defects, both masked
     by the default grid `[-1, -0.5, 0, 0.5, 1]` (symmetric about 0) and neither

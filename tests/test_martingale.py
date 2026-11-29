@@ -305,6 +305,23 @@ class TestSimpleMixtureMartingale:
         # Should not explode under null
         assert np.mean(final_logMs) < 5.0
 
+    def test_b_n_integrates_to_one(self):
+        """int_0^1 b_n dp == 1 (regression: b_n clip must match B_n clip).
+
+        The density has a heavy 1/(p log^2 p) tail, so int_0^eps b_n = B_n(eps)
+        is not negligible.  b_n used to clip p at 1e-12 while B_n clipped at
+        1e-300, silently discarding B_n(1e-12) ~= 0.036 of the mass and giving
+        int b_n ~= 0.964.  The clips are now aligned at 1e-300.
+        """
+        from scipy.integrate import quad
+
+        m = SimpleMixtureMartingale()
+        for p in [0.3, 0.1, 0.7]:
+            m.update(p)
+        # p = exp(-u) substitution handles the singularity at p = 0.
+        val, _ = quad(lambda u: float(m.b_n(np.exp(-u))) * np.exp(-u), 0, np.inf, limit=200)
+        assert val == pytest.approx(1.0, abs=0.02)
+
 
 # ─── Betting Strategies ───────────────────────────────────────────────────────
 

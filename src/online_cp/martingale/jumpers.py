@@ -462,7 +462,12 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         current_logM = self.logM
 
         def b_n(p, _n=n, _slp=slp, _logM=current_logM):
-            p_c = np.clip(p, 1e-12, 1.0)
+            # Clip at 1e-300 to match B_n: the density's heavy 1/(p log^2 p)
+            # tail means int_0^eps b_n = B_n(eps) is NOT negligible, so a
+            # coarser clip here than in B_n silently discards mass and makes
+            # int_0^1 b_n < 1.  1e-300 keeps log(p) finite without overflowing
+            # _compute_logM (the smallest double 5e-324 overflows it to inf).
+            p_c = np.clip(p, 1e-300, 1.0)
             next_logM = self._compute_logM(_n + 1, _slp + np.log(p_c))
             return np.exp(next_logM - _logM)
 

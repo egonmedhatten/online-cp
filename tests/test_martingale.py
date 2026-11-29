@@ -1004,3 +1004,23 @@ class TestMixtureMartingale:
             mix.update(p)
         # Should equal m1 exactly
         assert np.isclose(mix.M, m1.M, rtol=1e-10)
+
+    def test_exposed_bet_faithful_with_divergent_capitals(self):
+        """b_n must reproduce M_n / M_{n-1} once component capitals diverge.
+
+        Regression for the 2026-11 audit finding: the exposed bet used the fixed
+        convex weights ``sum_k w_k b_k`` instead of the capital-weighted mixture
+        ``sum_k (w_k M_k / sum_j w_j M_j) b_k``.  The two agree at n = 0 (all
+        M_k = 1) and for identical components, so only strongly divergent
+        components (here J = 0.001 vs J = 1.0) expose the difference.
+        """
+        m1 = SimpleJumper(J=0.001)
+        m2 = SimpleJumper(J=1.0)
+        mix = MixtureMartingale([m1, m2], weights=[0.5, 0.5])
+        prev = mix.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98]:
+            bet = mix.b_n
+            mix.update(p)
+            realised = np.exp(mix.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = mix.logM

@@ -78,15 +78,10 @@ from online_cp.martingale import (
 #                          omitting the sleeping reserve that still contributes #
 #                          a factor-1 bet to the realised multiplier.           #
 #   SleeperDrifter      U4  same sleeping-reserve omission as SleeperStayer.    #
-#   MixtureMartingale   U4  exposed bet uses the FIXED weights sum(w_k b_k)     #
-#                          instead of the capital-weighted sum(w_k M_k b_k) /   #
-#                          sum(w_k M_k); it is a valid density but does not     #
-#                          reproduce the realised mixture multiplier.           #
 # --------------------------------------------------------------------------- #
 EXPECTED_FAILURES: dict[str, set[str]] = {
     "SleeperStayer": {"U4"},
     "SleeperDrifter": {"U4"},
-    "MixtureMartingale": {"U4"},
 }
 
 # --------------------------------------------------------------------------- #

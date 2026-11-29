@@ -205,6 +205,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`MixtureMartingale` exposed the fixed-weight mixture `sum_k w_k b_k`
+    instead of the capital-weighted mixture.** For `M_n = sum_k w_k M_k` the
+    next-step multiplier is `sum_k (w_k M_k / sum_j w_j M_j) * b_k(p)`, i.e. the
+    component bets weighted by the *current capitals* `c_k = w_k M_k / sum_j
+    w_j M_j`, not the fixed convex weights `w_k`.  The fixed-weight version is
+    still a valid density (the `w_k` sum to 1) and agrees at `n = 0` (all
+    `M_k = 1`) and for identical components, so only strongly divergent
+    components exposed the mismatch with the realised multiplier.  The exposed
+    bet/CDF now use the capital weights (computed in log-space, matching
+    `_step`).  The capital trajectory `M_n` was always correct.
+    `tests/test_martingale.py` adds
+    `TestMixtureMartingale::test_exposed_bet_faithful_with_divergent_capitals`.
   - **`CompositeLegendreJumper` exposed no betting/protection functions at all.**
     The class defined `_step` but no `_update_exposed_functions` override, so it
     inherited the base-class no-op: reading `b_n`/`B_n` returned the uniform

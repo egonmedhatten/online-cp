@@ -564,6 +564,28 @@ class TestSleeperDrifter:
         m.update(rng.uniform())
         assert len(m._experts) > 0
 
+    def test_exposed_bet_faithful_includes_sleeping_reserve(self):
+        """b_n must reproduce M_n / M_{n-1}, counting the sleeping reserve.
+
+        Regression for the 2026-11 audit finding: the exposed bet normalised
+        over the ACTIVE experts only and dropped the sleeping reserve, which
+        preserves capital and so bets the constant 1.  The correct bet is the
+        capital-weighted average over *all* capital, ``w_sleep + sum_k w_k
+        bet_k(p)`` with weights ``S / M_{n-1}`` and the drifted thresholds used
+        at step ``n + 1``.  Before the first batch wakes (``n < M``) all capital
+        is asleep and the bet must be exactly 1.
+        """
+        m = SleeperDrifter(R=0.05, G=5, M=3)
+        # Before any expert wakes, the bet is the trivial one.
+        assert m.b_n(0.3) == pytest.approx(1.0)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98, 0.25, 0.4, 0.6, 0.15, 0.85]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
+
 
 # ─── CUSUMWrapper ─────────────────────────────────────────────────────────────
 

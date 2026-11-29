@@ -205,6 +205,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SleeperDrifter` exposed a bet that ignored its own sleeping reserve.**
+    Same defect as `SleeperStayer` above: the realised multiplier is `[S_sleep +
+    sum_k S_k bet_k(p)] / [S_sleep + sum_k S_k]`, the capital-weighted average of
+    the (drifted) expert bets *together with* the sleeping reserve, which bets the
+    constant `1` (density `1`, CDF `u`).  The exposed `b_n`/`B_n` normalised over
+    the active experts only and dropped the sleeping term.  They now weight all
+    capital by `S / M_{n-1}` (sleeping weight `w_sleep` contributes `w_sleep` to
+    `b_n` and `w_sleep * u` to `B_n`), using the drifted thresholds at step
+    `n + 1`; if every expert has been pruned all capital is asleep and the bet is
+    `1`.  The capital trajectory `M_n` was always correct.  Also fixes a latent
+    stale-function bug: the old code only refreshed `b_n`/`B_n` when
+    `self._experts` was non-empty, so a fully-pruned martingale kept exposing a
+    stale bet.  `tests/test_martingale.py` adds
+    `TestSleeperDrifter::test_exposed_bet_faithful_includes_sleeping_reserve`.
   - **`SleeperStayer` exposed a bet that ignored its own sleeping reserve.** The
     realised multiplier is `[S_sleep + sum_k S_k bet_k(p)] / [S_sleep + sum_k
     S_k]`, i.e. the capital-weighted average of the expert bets *together with

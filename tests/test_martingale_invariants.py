@@ -74,11 +74,9 @@ from online_cp.martingale import (
 #                                                                              #
 # Confirmed findings (2026-11 audit), each verified against the realised        #
 # trajectory, not just the exposed API:                                         #
-#   SleeperDrifter      U4  same sleeping-reserve omission as SleeperStayer.    #
+#   (none remaining — all six 2026-11 audit findings are fixed)                 #
 # --------------------------------------------------------------------------- #
-EXPECTED_FAILURES: dict[str, set[str]] = {
-    "SleeperDrifter": {"U4"},
-}
+EXPECTED_FAILURES: dict[str, set[str]] = {}
 
 # --------------------------------------------------------------------------- #
 # Test p-value streams (all strictly inside (0, 1) so log(b) stays finite).    #

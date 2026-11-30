@@ -48,6 +48,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adds `TestVariationalLegendreJumperFastPath` pinning the fast path to the frozen
   `_Z_for_own_eps` reference and the original 64-sweep scipy solver.
 
+- **`IndependentTransitionProductLegendreJumper` per-step constant factor reduced
+  ~2–6×** (larger gains at smaller `|K|`). The dominant ITPLJ cost was not the
+  state-space size but the *number of `logsumexp` calls*: `_marginal_beliefs`
+  ran one boolean-masked reduction per `(degree, grid value)` pair, i.e. `K * g`
+  separate scipy calls per step (30 at `|K| = 6` on the standard grid), and
+  `_independent_transition` re-derived the same grid coordinates with
+  `np.searchsorted` on every step (`K` more calls). Now:
+  1. The `K * g` marginal index sets are pre-computed once at init into a
+     contiguous `(K * g, g ** (K - 1))` gather matrix, and the marginalization
+     is a single batched `logsumexp(..., axis=1)`.
+  2. The per-state grid coordinates `_coords` are cached at init.
+
+  Both changes are **bit-identical** to the previous implementation, verified by
+  `TestITPLJFastPath` in `tests/test_martingale_legendre.py`, which asserts
+  `np.testing.assert_array_equal` (exact equality, not a tolerance) of both the
+  marginal beliefs and the full `log_martingale_values` trajectory against a
+  frozen copy of the masked-loop reference across `|K|` in 2..6 and `J` in
+  {0.01, 0.1, 0.5, 1.0}. The exactness is deliberate and load-bearing: the
+  gather matrix stores each marginal set in *increasing joint-index order*, which
+  is the order the boolean mask selected, so the pairwise summation tree is
+  unchanged. Variants that reshape the joint tensor instead (e.g.
+  `logsumexp(np.moveaxis(T, k, 0).reshape(g, -1), axis=1)`, or a 2-D
+  `sum(axis=0)` over degrees in the transition) are ~1.5× faster still at
+  `|K| = 6` but perturb the trajectories by up to ~9e-13 (~31 ULP), which would
+  break digit-for-digit reproducibility of previously published ITPLJ runs — so
+  the order-preserving gather is used even though it leaves some speed on the
+  table at high `|K|`. At `|K| = 7` the two approaches break even.
+
 ### Removed
 - **BREAKING: CRPS metrics consolidated onto `CrispCRPS`.** `TruncatedCRPS`,
   `ConformalCRPS`, `MatchedCRPS`, and the `CRPS` alias are **removed** from

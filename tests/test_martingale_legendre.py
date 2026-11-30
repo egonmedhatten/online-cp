@@ -677,6 +677,128 @@ class TestITPLJ:
 
 
 # ---------------------------------------------------------------------------
+# IndependentTransitionProductLegendreJumper performance-path equivalence tests
+# ---------------------------------------------------------------------------
+
+
+def _itplj_ref_marginal_beliefs(m):
+    """Frozen reference marginalization: one boolean-masked ``logsumexp`` per
+    ``(degree, grid value)`` pair. This is the pre-optimization implementation,
+    kept verbatim so the batched gather cannot drift silently."""
+    out = np.full((m.K, m.g), -np.inf)
+    for k in range(m.K):
+        for v in range(m.g):
+            mask = m._states_array[:, k] == m.epsilon_grid[v]
+            rows = m._log_C[mask]
+            if rows.size:
+                out[k, v] = logsumexp(rows)
+    return out
+
+
+def _itplj_ref_independent_transition(m, log_marg):
+    """Frozen reference transition: ``searchsorted`` recomputed per step, as
+    before the coordinate cache existed."""
+    log_marg = log_marg - m._log_total
+    log_C_next = np.zeros(m.N)
+    for k in range(m.K):
+        term1 = m._log_1_minus_J + log_marg[k]
+        term2 = m._log_J_div_g * np.ones(m.g)
+        log_trans_k = np.logaddexp(term1, term2)
+        coords_k = np.searchsorted(m.epsilon_grid, m._states_array[:, k])
+        log_C_next += log_trans_k[coords_k]
+    return log_C_next + m._log_total
+
+
+class TestITPLJFastPath:
+    """Guard the vectorized ITPLJ marginalization against the frozen masked loop.
+
+    The ITPLJ hot path was vectorized: the ``K * g`` marginal beliefs are now
+    gathered into one contiguous ``(K * g, g ** (K - 1))`` index matrix built
+    once at init and reduced by a single batched ``logsumexp``, and the grid
+    coordinates used by the transition are cached instead of re-derived with
+    ``searchsorted`` every step. The gather preserves the per-row summand order
+    of the boolean mask, so the pairwise summation tree — and therefore every
+    martingale digit — is unchanged. These tests pin that claim so a future
+    refactor cannot silently perturb the trajectories the paper's ITPLJ numbers
+    were produced with.
+    """
+
+    def test_gather_rows_match_mask_order(self):
+        """Row ``k * g + v`` of the cached index matrix selects exactly the
+        joint states the boolean mask selects, in the same order."""
+        for orders in ([1, 2], [1, 2, 3], [2, 3, 5]):
+            m = IndependentTransitionProductLegendreJumper(
+                orders=orders, J=0.1, store_p_values=False
+            )
+            assert m._marg_rows.shape == (m.K * m.g, m.g ** (m.K - 1))
+            for k in range(m.K):
+                for v in range(m.g):
+                    expected = np.flatnonzero(
+                        m._states_array[:, k] == m.epsilon_grid[v]
+                    )
+                    np.testing.assert_array_equal(
+                        m._marg_rows[k * m.g + v], expected
+                    )
+
+    def test_marginal_beliefs_bit_identical_to_reference(self):
+        """Batched gather == masked loop, bit for bit (not merely close)."""
+        rng = np.random.default_rng(7)
+        for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4], [2, 3, 5]):
+            m = IndependentTransitionProductLegendreJumper(
+                orders=orders, J=0.1, store_p_values=False
+            )
+            for _ in range(4):
+                # Random non-uniform joint weights, so the marginals are
+                # genuinely order-sensitive rather than trivially equal.
+                m._log_C = rng.normal(size=m.N) - 5.0
+                np.testing.assert_array_equal(
+                    m._marginal_beliefs(), _itplj_ref_marginal_beliefs(m)
+                )
+
+    def test_trajectory_bit_identical_to_reference(self):
+        """Full trajectories agree digit-for-digit with the frozen reference."""
+        for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4], [2, 3, 5], [1, 2, 3, 4, 5]):
+            for J in (0.01, 0.1, 0.5, 1.0):
+                rng = np.random.default_rng(7)
+                p_values = rng.beta(0.2, 0.8, size=120)
+
+                fast = IndependentTransitionProductLegendreJumper(
+                    orders=orders, J=J, store_p_values=False
+                )
+                ref = IndependentTransitionProductLegendreJumper(
+                    orders=orders, J=J, store_p_values=False
+                )
+                ref._marginal_beliefs = lambda: _itplj_ref_marginal_beliefs(ref)
+                ref._independent_transition = lambda lm: (
+                    _itplj_ref_independent_transition(ref, lm)
+                )
+
+                for p in p_values:
+                    fast.update(float(p))
+                    ref.update(float(p))
+
+                np.testing.assert_array_equal(
+                    fast.log_martingale_values, ref.log_martingale_values
+                )
+
+    def test_coordinate_cache_matches_searchsorted(self):
+        """The cached ``_coords`` equal the per-step ``searchsorted`` they replace."""
+        for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4, 5]):
+            m = IndependentTransitionProductLegendreJumper(
+                orders=orders, J=0.1, store_p_values=False
+            )
+            expected = np.stack(
+                [
+                    np.searchsorted(m.epsilon_grid, m._states_array[:, k])
+                    for k in range(m.K)
+                ],
+                axis=0,
+            )
+            np.testing.assert_array_equal(m._coords, expected)
+            assert m._coords.shape == (m.K, m.N)
+
+
+# ---------------------------------------------------------------------------
 # VariationalLegendreJumper performance-path equivalence tests
 # ---------------------------------------------------------------------------
 

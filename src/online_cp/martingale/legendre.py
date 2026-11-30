@@ -854,21 +854,52 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
             self._log_1_minus_J = np.log(1.0 - self.J)
         self._log_J_div_g = np.log(self.J / self.g)
 
+        # Cached grid coordinates of every state along every degree:
+        # ``_coords[k, i]`` is the index ``v`` with ``states[i][k] == grid[v]``.
+        # Constant over the life of the object; the transition used to re-run
+        # ``searchsorted`` for every degree on every step.
+        self._coords = np.stack(
+            [
+                np.searchsorted(self.epsilon_grid, self._states_array[:, k])
+                for k in range(self.K)
+            ],
+            axis=0,
+        )  # shape (K, N)
+
+        # Cached gather rows for the marginalizations: row ``k * g + v`` of
+        # ``_marg_rows`` lists the joint-state indices whose k-th coordinate
+        # equals ``grid[v]``, in increasing index order — exactly the order the
+        # boolean mask ``_states_array[:, k] == grid[v]`` selects. Caching it
+        # lets ``_marginal_beliefs`` run one batched ``logsumexp`` instead of
+        # ``K * g`` masked reductions; preserving the per-row order keeps the
+        # pairwise summation tree (and hence the floating-point result)
+        # identical to the masked loop.
+        self._marg_rows = np.empty(
+            (self.K * self.g, self.g ** (self.K - 1)), dtype=np.intp
+        )
+        _r = 0
+        for _k in range(self.K):
+            for _v in range(self.g):
+                self._marg_rows[_r] = np.flatnonzero(
+                    self._states_array[:, _k] == self.epsilon_grid[_v]
+                )
+                _r += 1
+
     def _marginal_beliefs(self):
         """Compute log marginal belief for each degree k and grid value v.
 
         Returns an array of shape ``(K, g)`` where entry ``[k, v]`` is
         ``log sum_{eps : eps_k = v} C(eps)`` — the log of the total joint mass
         whose k-th coordinate equals grid value ``v``.
+
+        The ``K * g`` marginal sets are gathered into one contiguous matrix
+        (rows pre-computed in ``__init__``, each in the same order the boolean
+        mask would select) and reduced by a single batched ``logsumexp``. This
+        is bit-identical to summing each masked slice separately: the per-row
+        summand order is unchanged, so the summation tree is too.
         """
-        out = np.full((self.K, self.g), -np.inf)
-        for k in range(self.K):
-            for v in range(self.g):
-                mask = self._states_array[:, k] == self.epsilon_grid[v]
-                rows = self._log_C[mask]
-                if rows.size:
-                    out[k, v] = logsumexp(rows)
-        return out
+        rows = self._log_C[self._marg_rows]  # shape (K * g, g ** (K - 1))
+        return logsumexp(rows, axis=1).reshape(self.K, self.g)
 
     def _independent_transition(self, log_marg):
         """Apply the independent per-degree transition to the joint state.
@@ -892,8 +923,7 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
             term1 = self._log_1_minus_J + log_marg[k]  # (g,)
             term2 = self._log_J_div_g * np.ones(self.g)  # (g,)
             log_trans_k = np.logaddexp(term1, term2)  # (g,)
-            coords_k = np.searchsorted(self.epsilon_grid, self._states_array[:, k])
-            log_C_next += log_trans_k[coords_k]
+            log_C_next += log_trans_k[self._coords[k]]
 
         # Fold in the global constant so C <- C_total * prod_k[...]
         return log_C_next + self._log_total

@@ -211,12 +211,12 @@ class TestConformalSVM:
     def test_invalid_kernel_string_raises(self):
         """Invalid kernel string should raise ValueError."""
         with pytest.raises(ValueError, match="Unknown kernel string"):
-            ConformalSupportVectorMachine(kernel="invalid")
+            ConformalSupportVectorMachine(kernel="invalid", rnd_state=0)
 
     def test_invalid_kernel_type_raises(self):
         """Invalid kernel type should raise TypeError."""
         with pytest.raises(TypeError):
-            ConformalSupportVectorMachine(kernel=42)
+            ConformalSupportVectorMachine(kernel=42, rnd_state=0)
 
     def test_empty_training_set(self):
         """Prediction with no training data should return all labels."""
@@ -461,13 +461,13 @@ class TestNonconformityParameter:
 
     def test_default_is_margin(self):
         """Default nonconformity should be 'margin'."""
-        svm = ConformalSupportVectorMachine()
+        svm = ConformalSupportVectorMachine(rnd_state=0)
         assert svm.nonconformity == "margin"
 
     def test_invalid_nonconformity_raises(self):
         """Invalid nonconformity string should raise ValueError."""
         with pytest.raises(ValueError, match="nonconformity must be"):
-            ConformalSupportVectorMachine(nonconformity="decision_function")
+            ConformalSupportVectorMachine(nonconformity="decision_function", rnd_state=0)
 
     def test_alpha_ncm_valid(self, noisy_data):
         """alpha NCM should still produce valid coverage."""

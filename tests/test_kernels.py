@@ -328,7 +328,7 @@ class TestKernelDistanceIntegration:
         X, y = X[idx], y[idx]
 
         dist_fn = kernel_induced_distance(GaussianKernel(sigma=1.0))
-        clf = ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1]), distance_func=dist_fn)
+        clf = ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1]), distance_func=dist_fn, rnd_state=0)
         clf.learn_initial_training_set(X[:40], y[:40])
 
         errors = 0

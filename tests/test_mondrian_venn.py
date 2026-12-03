@@ -250,19 +250,19 @@ class TestMondrianVennPredictorLeafSize:
 
     def test_param_validation_min_samples_leaf_zero(self):
         with pytest.raises(ValueError, match="min_samples_leaf"):
-            MondrianVennPredictor(min_samples_leaf=0)
+            MondrianVennPredictor(min_samples_leaf=0, rnd_state=0)
 
     def test_param_validation_min_samples_leaf_negative(self):
         with pytest.raises(ValueError, match="min_samples_leaf"):
-            MondrianVennPredictor(min_samples_leaf=-1)
+            MondrianVennPredictor(min_samples_leaf=-1, rnd_state=0)
 
     def test_param_validation_max_depth_negative(self):
         with pytest.raises(ValueError, match="max_depth"):
-            MondrianVennPredictor(max_depth=-1)
+            MondrianVennPredictor(max_depth=-1, rnd_state=0)
 
     def test_param_validation_max_depth_float(self):
         with pytest.raises(ValueError, match="max_depth"):
-            MondrianVennPredictor(max_depth=1.5)
+            MondrianVennPredictor(max_depth=1.5, rnd_state=0)
 
     def test_max_depth_zero_root_leaf(self, binary_data):
         """max_depth=0 → root is immediately a leaf → valid single-category prediction."""

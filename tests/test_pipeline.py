@@ -89,11 +89,11 @@ def test_pipeline_learn_initial_feeds_transformed_X(linear_dataset):
     X, y = linear_dataset
     fn = lambda arr: arr * 2.0
 
-    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
     pipe.learn_initial_training_set(X, y)
 
     # Build reference estimator trained on already-transformed data
-    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1)
+    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
     ref.learn_initial_training_set(fn(X), y)
 
     x = X[0]
@@ -114,11 +114,11 @@ def test_pipeline_predict_equals_estimator_on_transformed(linear_dataset):
     fn = np.log1p
 
     # Pipeline
-    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
     pipe.learn_initial_training_set(np.abs(X) + 1, y)
 
     # Manual
-    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1)
+    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
     Xabs = np.abs(X) + 1
     ref.learn_initial_training_set(fn(Xabs), y)
 
@@ -137,11 +137,11 @@ def test_pipeline_predict_classifier_equals_estimator_on_transformed(
 
     pipe = Pipeline(
         FuncTransformer(fn),
-        ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=0.1),
+        ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=0.1, rnd_state=0),
     )
     pipe.learn_initial_training_set(X, y)
 
-    ref = ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=0.1)
+    ref = ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=0.1, rnd_state=0)
     ref.learn_initial_training_set(fn(X), y)
 
     x = X[10]
@@ -160,8 +160,8 @@ def test_pipe_operator_builds_pipeline(linear_dataset):
     X, y = linear_dataset
     fn = lambda arr: arr * 3.0
 
-    pipe_via_or = FuncTransformer(fn) | ConformalRidgeRegressor(a=1.0, epsilon=0.1)
-    pipe_direct = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+    pipe_via_or = FuncTransformer(fn) | ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
+    pipe_direct = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
 
     assert isinstance(pipe_via_or, Pipeline)
 
@@ -177,7 +177,7 @@ def test_pipe_operator_builds_pipeline(linear_dataset):
 
 def test_transformer_pipe_operator_returns_pipeline():
     ft = FuncTransformer(np.abs)
-    est = ConformalRidgeRegressor(a=1.0)
+    est = ConformalRidgeRegressor(a=1.0, rnd_state=0)
     result = ft | est
     assert isinstance(result, Pipeline)
     assert result.estimator is est
@@ -196,7 +196,7 @@ def test_progressive_val_regressor_pipeline_coverage(linear_dataset):
 
     pipe = Pipeline(
         FuncTransformer(lambda arr: arr - arr.mean(axis=0) if arr.ndim == 2 else arr),
-        ConformalRidgeRegressor(a=1.0, epsilon=epsilon),
+        ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0),
     )
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
 
@@ -216,7 +216,7 @@ def test_progressive_val_regressor_pipeline_nominal_coverage(linear_dataset):
 
     pipe = Pipeline(
         FuncTransformer(np.abs),
-        ConformalRidgeRegressor(a=1.0, epsilon=epsilon),
+        ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0),
     )
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
     metric = ErrorRate()
@@ -237,7 +237,7 @@ def test_progressive_val_classifier_pipeline_with_p_values(classification_datase
 
     pipe = Pipeline(
         FuncTransformer(lambda arr: arr * 2.0),
-        ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=epsilon),
+        ConformalNearestNeighboursClassifier(k=3, label_space=[0, 1], epsilon=epsilon, rnd_state=0),
     )
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
 
@@ -262,7 +262,7 @@ def test_iter_progressive_val_yields_dicts(linear_dataset):
 
     pipe = Pipeline(
         FuncTransformer(np.abs),
-        ConformalRidgeRegressor(a=1.0, epsilon=epsilon),
+        ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0),
     )
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
 
@@ -280,19 +280,19 @@ def test_iter_progressive_val_yields_dicts(linear_dataset):
 
 
 def test_attribute_forwarding_epsilon():
-    est = ConformalRidgeRegressor(a=1.0, epsilon=0.05)
+    est = ConformalRidgeRegressor(a=1.0, epsilon=0.05, rnd_state=0)
     pipe = Pipeline(FuncTransformer(np.abs), est)
     assert pipe.epsilon == pytest.approx(0.05)
 
 
 def test_attribute_forwarding_label_space():
-    est = ConformalNearestNeighboursClassifier(k=1, label_space=[0, 1, 2])
+    est = ConformalNearestNeighboursClassifier(k=1, label_space=[0, 1, 2], rnd_state=0)
     pipe = Pipeline(FuncTransformer(np.abs), est)
     np.testing.assert_array_equal(pipe.label_space, np.array([0, 1, 2]))
 
 
 def test_getattr_raises_for_missing_attr():
-    pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0))
+    pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, rnd_state=0))
     with pytest.raises(AttributeError):
         _ = pipe.nonexistent_attribute_xyz
 
@@ -321,7 +321,7 @@ def test_soundness_fixed_rescale_preserves_coverage(rng):
     # Normalize the badly-scaled features with a fixed map
     pipe = Pipeline(
         FuncTransformer(lambda arr: arr / scale),
-        ConformalRidgeRegressor(a=1.0, epsilon=epsilon),
+        ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0),
     )
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
     metric = ErrorRate()
@@ -338,7 +338,7 @@ def test_learn_one_updates_estimator(linear_dataset):
     X, y = linear_dataset
     fn = lambda arr: arr * 2.0
 
-    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+    pipe = Pipeline(FuncTransformer(fn), ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
     pipe.learn_initial_training_set(X[:50], y[:50])
 
     x_test = X[51]
@@ -358,7 +358,7 @@ def test_learn_one_updates_estimator(linear_dataset):
 def test_learn_one_precomputed_dropped_gracefully(linear_dataset):
     """precomputed kwarg is accepted and silently discarded."""
     X, y = linear_dataset
-    pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+    pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
     pipe.learn_initial_training_set(X[:50], y[:50])
     # Should not raise even when precomputed is passed
     pipe.learn_one(X[50], y[50], precomputed=object())
@@ -376,7 +376,7 @@ def test_pipeline_requires_at_least_two_steps():
 
 def test_pipeline_repr():
     ft = FuncTransformer(np.abs)
-    est = ConformalRidgeRegressor(a=1.0)
+    est = ConformalRidgeRegressor(a=1.0, rnd_state=0)
     pipe = Pipeline(ft, est)
     r = repr(pipe)
     assert "Pipeline(" in r
@@ -402,24 +402,24 @@ class _IncrementalTransformer(Transformer):
 class TestValidityGuard:
     def test_incremental_mode_raises(self):
         with pytest.raises(ValueError, match="mode="):
-            Pipeline(_IncrementalTransformer(), ConformalRidgeRegressor(a=1.0))
+            Pipeline(_IncrementalTransformer(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
 
     def test_unsafe_incremental_bypasses_guard(self):
         pipe = Pipeline(
             _IncrementalTransformer(),
-            ConformalRidgeRegressor(a=1.0),
+            ConformalRidgeRegressor(a=1.0, rnd_state=0),
             unsafe_incremental=True,
         )
         assert pipe._unsafe_incremental is True
 
     def test_fixed_mode_is_always_allowed(self):
-        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert not pipe._unsafe_incremental
 
     def test_frozen_mode_is_always_allowed(self):
         from online_cp import StandardScaler
 
-        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert not pipe._unsafe_incremental
 
     def test_mixed_sound_modes_allowed(self):
@@ -428,7 +428,7 @@ class TestValidityGuard:
         pipe = Pipeline(
             FuncTransformer(np.abs),
             StandardScaler(),
-            ConformalRidgeRegressor(a=1.0),
+            ConformalRidgeRegressor(a=1.0, rnd_state=0),
         )
         assert len(pipe.transformers) == 2
 
@@ -439,13 +439,13 @@ class TestValidityGuard:
             Pipeline(
                 StandardScaler(),
                 _IncrementalTransformer(),
-                ConformalRidgeRegressor(a=1.0),
+                ConformalRidgeRegressor(a=1.0, rnd_state=0),
             )
 
     def test_summary_records_unsafe_flag(self):
         pipe = Pipeline(
             _IncrementalTransformer(),
-            ConformalRidgeRegressor(a=1.0),
+            ConformalRidgeRegressor(a=1.0, rnd_state=0),
             unsafe_incremental=True,
         )
         assert pipe.summary()["unsafe_incremental"] is True
@@ -458,33 +458,33 @@ class TestValidityGuard:
 
 class TestAutoWrap:
     def test_bare_callable_wrapped_as_func_transformer(self):
-        pipe = Pipeline(np.abs, ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(np.abs, ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert isinstance(pipe.transformers[0], FuncTransformer)
         assert pipe.transformers[0].fn is np.abs
 
     def test_lambda_wrapped(self):
         fn = lambda x: x * 2.0
-        pipe = Pipeline(fn, ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(fn, ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert isinstance(pipe.transformers[0], FuncTransformer)
 
     def test_non_callable_non_transformer_raises(self):
         with pytest.raises(TypeError, match="neither a Transformer nor a callable"):
-            Pipeline(42, ConformalRidgeRegressor(a=1.0))
+            Pipeline(42, ConformalRidgeRegressor(a=1.0, rnd_state=0))
 
     def test_string_raises(self):
         with pytest.raises(TypeError, match="neither a Transformer nor a callable"):
-            Pipeline("log", ConformalRidgeRegressor(a=1.0))
+            Pipeline("log", ConformalRidgeRegressor(a=1.0, rnd_state=0))
 
     def test_wrapped_pipeline_runs_correctly(self, linear_dataset):
         X, y = linear_dataset
-        pipe = Pipeline(np.abs, ConformalRidgeRegressor(a=1.0, epsilon=0.1))
+        pipe = Pipeline(np.abs, ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0))
         pipe.learn_initial_training_set(X, y)
         iv = pipe.predict(X[0], epsilon=0.1)
         assert iv.lower <= iv.upper
 
     def test_transformer_instance_not_double_wrapped(self):
         ft = FuncTransformer(np.abs)
-        pipe = Pipeline(ft, ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(ft, ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert pipe.transformers[0] is ft
 
 
@@ -495,24 +495,24 @@ class TestAutoWrap:
 
 class TestPipelineSummary:
     def test_structure(self):
-        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         s = pipe.summary()
         assert set(s.keys()) == {"n_steps", "transformers", "estimator", "unsafe_incremental", "bag_mode"}
 
     def test_n_steps(self):
         from online_cp import StandardScaler
 
-        pipe = Pipeline(FuncTransformer(np.abs), StandardScaler(), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), StandardScaler(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert pipe.summary()["n_steps"] == 3
 
     def test_estimator_type(self):
-        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert pipe.summary()["estimator"]["type"] == "ConformalRidgeRegressor"
 
     def test_transformer_mode_reported(self):
         from online_cp import StandardScaler
 
-        pipe = Pipeline(FuncTransformer(np.abs), StandardScaler(), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), StandardScaler(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         s = pipe.summary()
         assert s["transformers"][0]["mode"] == "fixed"
         assert s["transformers"][1]["mode"] == "frozen"
@@ -520,20 +520,20 @@ class TestPipelineSummary:
     def test_fitted_false_before_fit(self):
         from online_cp import StandardScaler
 
-        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         assert pipe.summary()["transformers"][0]["fitted"] is False
 
     def test_fitted_true_after_fit(self, linear_dataset):
         from online_cp import StandardScaler
 
         X, y = linear_dataset
-        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(StandardScaler(), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         pipe.learn_initial_training_set(X, y)
         assert pipe.summary()["transformers"][0]["fitted"] is True
 
     def test_fixed_transformer_fitted_after_fit(self, linear_dataset):
         X, y = linear_dataset
-        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(FuncTransformer(np.abs), ConformalRidgeRegressor(a=1.0, rnd_state=0))
         pipe.learn_initial_training_set(X, y)
         # FuncTransformer's fit() sets _fitted via base Transformer.fit()
         assert pipe.summary()["transformers"][0]["fitted"] is True
@@ -562,11 +562,11 @@ class TestBagMode:
     # --- Construction / validation ---
 
     def test_bag_pipeline_constructs(self):
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         assert pipe._bag_mode is True
 
     def test_non_bag_pipeline_bag_mode_false(self):
-        pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         assert pipe._bag_mode is False
 
     def test_frozen_bag_mixing_raises(self):
@@ -576,17 +576,17 @@ class TestBagMode:
             Pipeline(
                 StandardScaler(),  # frozen
                 MMS(mode="bag"),  # bag
-                ConformalRidgeRegressor(a=1.0),
+                ConformalRidgeRegressor(a=1.0, rnd_state=0),
             )
 
     def test_summary_reports_bag_mode(self):
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         s = pipe.summary()
         assert s["bag_mode"] is True
         assert s["transformers"][0]["mode"] == "bag"
 
     def test_summary_bag_mode_false_for_frozen(self):
-        pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         assert pipe.summary()["bag_mode"] is False
 
     # --- Finite intervals after data ---
@@ -594,7 +594,7 @@ class TestBagMode:
     def test_finite_intervals_after_training(self, poorly_scaled_dataset):
         X, y = poorly_scaled_dataset
         n = 30
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X[:n], y[:n])
         iv = pipe.predict(X[n], epsilon=0.1)
         assert np.isfinite(iv.lower) and np.isfinite(iv.upper)
@@ -609,7 +609,7 @@ class TestBagMode:
         X_tr, y_tr, x_test = X[:n], y[:n], X[n]
         epsilon = 0.1
 
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X_tr, y_tr)
         iv_pipe = pipe.predict(x_test, epsilon=epsilon)
 
@@ -618,7 +618,7 @@ class TestBagMode:
         sc = StandardScaler()
         sc.fit(X_aug)
         X_aug_scaled = sc.transform(X_aug)
-        ref = ConformalRidgeRegressor(a=1.0)
+        ref = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         ref.learn_initial_training_set(X_aug_scaled[:-1], y_tr)
         iv_ref = ref.predict(X_aug_scaled[-1], epsilon=epsilon)
 
@@ -634,12 +634,12 @@ class TestBagMode:
         X_tr, y_tr = X[:n], y[:n]
         x_test, y_test = X[n], float(y[n])
 
-        pipe_ref = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False)
+        pipe_ref = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         pipe_ref.learn_initial_training_set(X_tr, y_tr)
         p_ref = pipe_ref.compute_p_value(x_test, y_test, tau=0.5)
 
         perm = rng.permutation(n)
-        pipe_perm = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False)
+        pipe_perm = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         pipe_perm.learn_initial_training_set(X_tr[perm], y_tr[perm])
         p_perm = pipe_perm.compute_p_value(x_test, y_test, tau=0.5)
 
@@ -650,7 +650,7 @@ class TestBagMode:
     def test_learn_one_only_then_predict(self, poorly_scaled_dataset):
         """learn_initial_training_set is optional; learn_one accumulates the bag."""
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         n = 30
         for i in range(n):
             pipe.learn_one(X[i], float(y[i]))
@@ -659,7 +659,7 @@ class TestBagMode:
 
     def test_learn_initial_then_learn_one(self, poorly_scaled_dataset):
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X[:20], y[:20])
         for i in range(20, 30):
             pipe.learn_one(X[i], float(y[i]))
@@ -670,7 +670,7 @@ class TestBagMode:
 
     def test_empty_bag_returns_trivial_interval(self):
         """No training data → default CP full-label-space prediction; must not raise."""
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         iv = pipe.predict(np.array([1.0, 2.0, 3.0]), epsilon=0.1)
         assert iv.lower == -np.inf
         assert iv.upper == np.inf
@@ -679,7 +679,7 @@ class TestBagMode:
 
     def test_predict_twice_identical(self, poorly_scaled_dataset):
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X[:30], y[:30])
         x_test = X[30]
         iv1 = pipe.predict(x_test, epsilon=0.1)
@@ -689,7 +689,7 @@ class TestBagMode:
 
     def test_predict_does_not_mutate_raw_bag(self, poorly_scaled_dataset):
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X[:30], y[:30])
         n_before = len(pipe._X_raw)
         pipe.predict(X[30], epsilon=0.1)
@@ -699,7 +699,7 @@ class TestBagMode:
         from online_cp import ErrorRate
 
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False)
+        pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         pipe.learn_initial_training_set(X[:30], y[:30])
         metric = ErrorRate()
         progressive_val(pipe, X[30:50], y[30:50], epsilon=0.1, metric=metric)
@@ -712,7 +712,7 @@ class TestBagMode:
         pipe = Pipeline(
             Select([0, 2]),
             StandardScaler(mode="bag"),
-            ConformalRidgeRegressor(a=1.0),
+            ConformalRidgeRegressor(a=1.0, rnd_state=0),
         )
         pipe.learn_initial_training_set(X[:30], y[:30])
         # Pass the full original x; Pipeline applies Select internally.
@@ -724,7 +724,7 @@ class TestBagMode:
         pipe = Pipeline(
             FuncTransformer(np.abs),
             MinMaxScaler(mode="bag"),
-            ConformalRidgeRegressor(a=1.0),
+            ConformalRidgeRegressor(a=1.0, rnd_state=0),
         )
         pipe.learn_initial_training_set(X[:30], y[:30])
         iv = pipe.predict(X[30], epsilon=0.1)
@@ -738,7 +738,7 @@ class TestBagMode:
         X_tr, y_tr, x_test = X[:n], y[:n], X[n]
         epsilon = 0.1
 
-        pipe = MinMaxScaler(mode="bag") | ConformalRidgeRegressor(a=1.0)
+        pipe = MinMaxScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, rnd_state=0)
         pipe.learn_initial_training_set(X_tr, y_tr)
         iv_pipe = pipe.predict(x_test, epsilon=epsilon)
 
@@ -746,7 +746,7 @@ class TestBagMode:
         sc = MinMaxScaler()
         sc.fit(X_aug)
         X_aug_scaled = sc.transform(X_aug)
-        ref = ConformalRidgeRegressor(a=1.0)
+        ref = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         ref.learn_initial_training_set(X_aug_scaled[:-1], y_tr)
         iv_ref = ref.predict(X_aug_scaled[-1], epsilon=epsilon)
 
@@ -759,7 +759,7 @@ class TestBagMode:
         from online_cp import ConformalNearestNeighboursRegressor
 
         X, y = poorly_scaled_dataset
-        pipe = StandardScaler(mode="bag") | ConformalNearestNeighboursRegressor()
+        pipe = StandardScaler(mode="bag") | ConformalNearestNeighboursRegressor(rnd_state=0)
         for i in range(30):
             pipe.learn_one(X[i], float(y[i]))
         iv = pipe.predict(X[30], epsilon=0.1)

@@ -161,7 +161,7 @@ class TestKNNRegressorComputePValue:
         assert p < 0.2  # should be very small
 
     def test_empty_training_returns_one(self):
-        cp = ConformalNearestNeighboursRegressor(k=3)
+        cp = ConformalNearestNeighboursRegressor(k=3, rnd_state=0)
         p = cp.compute_p_value(np.array([1.0, 2.0]), 3.0)
         assert p == 1.0
 

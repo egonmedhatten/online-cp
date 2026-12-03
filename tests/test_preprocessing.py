@@ -105,7 +105,7 @@ class TestStandardScaler:
         X = small_batch
         y = X[:, 0] + rng.normal(scale=0.1, size=len(X))
         sc = StandardScaler()
-        pipe = Pipeline(sc, ConformalRidgeRegressor(a=1.0))
+        pipe = Pipeline(sc, ConformalRidgeRegressor(a=1.0, rnd_state=0))
         pipe.learn_initial_training_set(X, y)
         # After learn_initial, scaler must be fitted
         assert sc.mean_ is not None
@@ -218,7 +218,7 @@ def test_standard_scaler_pipeline_nominal_coverage(rng):
     epsilon = 0.1
     margin = 0.15
 
-    pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, epsilon=epsilon)
+    pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0)
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
 
     metric = ErrorRate()
@@ -236,7 +236,7 @@ def test_minmax_scaler_pipeline_nominal_coverage(rng):
     epsilon = 0.1
     margin = 0.15
 
-    pipe = MinMaxScaler() | ConformalRidgeRegressor(a=1.0, epsilon=epsilon)
+    pipe = MinMaxScaler() | ConformalRidgeRegressor(a=1.0, epsilon=epsilon, rnd_state=0)
     pipe.learn_initial_training_set(X[:n_train], y[:n_train])
 
     metric = ErrorRate()
@@ -250,13 +250,13 @@ def test_pipeline_predict_equals_manual_scale_then_fit(rng):
     X = rng.normal(loc=10.0, scale=5.0, size=(N, 3))
     y = X[:, 0] + rng.normal(scale=0.2, size=N)
 
-    pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, epsilon=0.1)
+    pipe = StandardScaler() | ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
     pipe.learn_initial_training_set(X, y)
 
     # Manual reference
     sc = StandardScaler()
     sc.fit(X)
-    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1)
+    ref = ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
     ref.learn_initial_training_set(sc.transform(X), y)
 
     x_test = rng.normal(loc=10.0, scale=5.0, size=3)
@@ -433,7 +433,7 @@ class TestPCA:
         """PCA | ConformalRidgeRegressor end-to-end smoke test (axis-alignment use case)."""
         X = rng.normal(loc=[0.0, 0.0], scale=[10.0, 0.1], size=(40, 2))
         y = X[:, 0] * 0.5 + rng.normal(scale=0.1, size=40)
-        pipe = PCA() | ConformalRidgeRegressor(a=1.0, epsilon=0.1)
+        pipe = PCA() | ConformalRidgeRegressor(a=1.0, epsilon=0.1, rnd_state=0)
         pipe.learn_initial_training_set(X, y)
         interval = pipe.predict(X[0], epsilon=0.1)
         assert interval.lower <= interval.upper
@@ -541,7 +541,7 @@ class TestSVD:
         X = rng.normal(size=(50, 5))
         X[:, 2] = X[:, 0] + 0.01 * rng.normal(size=50)  # near-collinear
         y = X[:, 0] - X[:, 1] + rng.normal(scale=0.1, size=50)
-        pipe = SVD(n_components=2) | ConformalRidgeRegressor(a=1e-3, epsilon=0.1)
+        pipe = SVD(n_components=2) | ConformalRidgeRegressor(a=1e-3, epsilon=0.1, rnd_state=0)
         pipe.learn_initial_training_set(X, y)
         interval = pipe.predict(X[0], epsilon=0.1)
         assert interval.lower <= interval.upper

@@ -73,13 +73,13 @@ class TestConformalMondrianTreeClassifier:
 
     def test_learn_initial_training_set_empty_raises(self):
         """Test that empty training set raises error."""
-        clf = ConformalMondrianTreeClassifier()
+        clf = ConformalMondrianTreeClassifier(rnd_state=0)
         with pytest.raises(ValueError, match="empty"):
             clf.learn_initial_training_set(np.array([]).reshape(0, 2), np.array([]))
 
     def test_learn_initial_training_set_mismatched_shapes_raises(self):
         """Test that mismatched X and y shapes raise error."""
-        clf = ConformalMondrianTreeClassifier()
+        clf = ConformalMondrianTreeClassifier(rnd_state=0)
         X = np.random.randn(10, 3)
         y = np.arange(5)  # Wrong length
         with pytest.raises(ValueError, match="same length"):
@@ -117,7 +117,7 @@ class TestConformalMondrianTreeClassifier:
 
     def test_learn_one_before_init_raises(self):
         """Test that learn_one before initialization raises error."""
-        clf = ConformalMondrianTreeClassifier()
+        clf = ConformalMondrianTreeClassifier(rnd_state=0)
         with pytest.raises(ValueError, match="learn_initial_training_set"):
             clf.learn_one(np.array([1, 2, 3, 4]), 0)
 
@@ -536,7 +536,7 @@ class TestConformalMondrianForestClassifier:
 
     def test_learn_initial_training_set_empty_raises(self):
         """Test that empty training set raises error."""
-        clf = ConformalMondrianForestClassifier()
+        clf = ConformalMondrianForestClassifier(rnd_state=0)
         with pytest.raises(ValueError, match="empty"):
             clf.learn_initial_training_set(np.array([]).reshape(0, 2), np.array([]))
 
@@ -1800,22 +1800,22 @@ class TestMondrianDepthCap:
 
     def test_invalid_max_depth_negative_raises(self):
         with pytest.raises(ValueError, match="max_depth"):
-            ConformalMondrianTreeClassifier(max_depth=-1)
+            ConformalMondrianTreeClassifier(max_depth=-1, rnd_state=0)
 
     def test_invalid_max_depth_float_raises(self):
         # float should raise
         with pytest.raises(ValueError, match="max_depth"):
-            ConformalMondrianTreeClassifier(max_depth=2.5)
+            ConformalMondrianTreeClassifier(max_depth=2.5, rnd_state=0)
         with pytest.raises(ValueError, match="max_depth"):
-            ConformalMondrianTreeClassifier(max_depth=0.0)
+            ConformalMondrianTreeClassifier(max_depth=0.0, rnd_state=0)
 
     def test_invalid_max_depth_forest_raises(self):
         with pytest.raises(ValueError, match="max_depth"):
-            ConformalMondrianForestClassifier(max_depth=-1)
+            ConformalMondrianForestClassifier(max_depth=-1, rnd_state=0)
 
     def test_invalid_max_depth_reg_raises(self):
         with pytest.raises(ValueError, match="max_depth"):
-            ConformalMondrianTreeRegressor(max_depth=-3)
+            ConformalMondrianTreeRegressor(max_depth=-3, rnd_state=0)
 
     # ------------------------------------------------------------------
     # Structural: height <= max_depth after predict
@@ -2172,19 +2172,19 @@ class TestMinSamplesLeafConformal:
         from online_cp import ConformalMondrianTreeRegressor
 
         with pytest.raises(ValueError, match="positive integer"):
-            ConformalMondrianTreeRegressor(min_samples_leaf=0)
+            ConformalMondrianTreeRegressor(min_samples_leaf=0, rnd_state=0)
 
     def test_min_samples_leaf_negative_rejected(self):
         from online_cp import ConformalMondrianTreeRegressor
 
         with pytest.raises(ValueError, match="positive integer"):
-            ConformalMondrianTreeRegressor(min_samples_leaf=-1)
+            ConformalMondrianTreeRegressor(min_samples_leaf=-1, rnd_state=0)
 
     def test_min_samples_leaf_float_rejected(self):
         from online_cp import ConformalMondrianTreeClassifier
 
         with pytest.raises(ValueError, match="positive integer"):
-            ConformalMondrianTreeClassifier(min_samples_leaf=1.5)
+            ConformalMondrianTreeClassifier(min_samples_leaf=1.5, rnd_state=0)
 
     def test_online_with_min_samples_leaf_gt1_rejected(self):
         """online=True + min_samples_leaf>1 is rejected: the projective
@@ -2378,7 +2378,7 @@ class TestEmptyLeafValidity:
         from online_cp import ConformalMondrianTreeRegressor
 
         with pytest.raises(TypeError):
-            ConformalMondrianTreeRegressor(hierarchical_prior=True)
+            ConformalMondrianTreeRegressor(hierarchical_prior=True, rnd_state=0)
 
     def test_empty_leaf_gives_valid_interval(self):
         """An empty test leaf (no training samples in the leaf containing the

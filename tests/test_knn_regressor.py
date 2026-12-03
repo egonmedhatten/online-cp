@@ -243,7 +243,7 @@ class TestConformalNearestNeighboursRegressor:
     def test_invalid_aggregation(self):
         """Should raise ValueError for invalid aggregation."""
         with pytest.raises(ValueError, match="aggregation"):
-            ConformalNearestNeighboursRegressor(aggregation="sum")
+            ConformalNearestNeighboursRegressor(aggregation="sum", rnd_state=0)
 
     def test_k_larger_than_n(self):
         """Should handle k > n gracefully."""

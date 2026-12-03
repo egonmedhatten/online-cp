@@ -599,7 +599,7 @@ class TestMondrianTreePredictionMachine:
         X = rng.normal(size=(N, 4))
         y = X.sum(axis=1) + rng.normal(scale=0.5, size=N)
 
-        cps = MondrianTreePredictionMachine(lifetime=1.0)
+        cps = MondrianTreePredictionMachine(lifetime=1.0, rnd_state=0)
         cps.learn_initial_training_set(X[:30], y[:30])
 
         cpd = cps.predict_cpd(X[30])
@@ -614,7 +614,7 @@ class TestMondrianTreePredictionMachine:
         X = rng.normal(size=(N, 4))
         y = X.sum(axis=1) + rng.normal(scale=0.5, size=N)
 
-        cps = MondrianTreePredictionMachine(lifetime=1.0)
+        cps = MondrianTreePredictionMachine(lifetime=1.0, rnd_state=0)
         cps.learn_initial_training_set(X[:30], y[:30])
 
         cpd = cps.predict_cpd(X[30])
@@ -640,7 +640,7 @@ class TestMondrianTreePredictionMachine:
         y = rng.normal(size=N_train + N_test)
 
         epsilon = 0.1
-        cps = MondrianTreePredictionMachine(lifetime=1.0, epsilon=epsilon)
+        cps = MondrianTreePredictionMachine(lifetime=1.0, epsilon=epsilon, rnd_state=0)
         cps.learn_initial_training_set(X[:N_train], y[:N_train])
 
         covered = 0
@@ -657,7 +657,7 @@ class TestMondrianTreePredictionMachine:
     def test_learn_one(self):
         """learn_one should update the model correctly."""
         rng = np.random.default_rng(0)
-        cps = MondrianTreePredictionMachine(lifetime=1.0)
+        cps = MondrianTreePredictionMachine(lifetime=1.0, rnd_state=0)
 
         # Start with empty model (use learn_one after learn_initial_training_set)
         X = rng.normal(size=(5, 2))
@@ -677,7 +677,7 @@ class TestMondrianTreePredictionMachine:
 
     def test_empty_training_set(self):
         """Should handle empty training set gracefully."""
-        cps = MondrianTreePredictionMachine(lifetime=1.0)
+        cps = MondrianTreePredictionMachine(lifetime=1.0, rnd_state=0)
 
         # Try to predict with empty training set
         cpd = cps.predict_cpd(np.array([0.0, 0.0]))

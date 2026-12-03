@@ -445,7 +445,7 @@ class TestKNNAggregation:
 
     def test_invalid_aggregation_raises(self):
         with pytest.raises(ValueError, match="aggregation must be"):
-            ConformalNearestNeighboursClassifier(k=3, aggregation="sum")
+            ConformalNearestNeighboursClassifier(k=3, aggregation="sum", rnd_state=0)
 
 
 class TestWrapperWarmStart:

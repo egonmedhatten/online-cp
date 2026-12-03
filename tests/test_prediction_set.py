@@ -360,7 +360,7 @@ def test_regressor_returns_new_types():
     rng = np.random.default_rng(0)
     X = rng.uniform(0, 1, (40, 2))
     y = X.sum(axis=1) + rng.normal(0, 0.1, 40)
-    m = ConformalRidgeRegressor()
+    m = ConformalRidgeRegressor(rnd_state=0)
     m.learn_initial_training_set(X, y)
 
     single = m.predict(X[0], epsilon=0.1)

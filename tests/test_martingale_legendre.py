@@ -768,8 +768,11 @@ class TestITPLJFastPath:
                 ref = IndependentTransitionProductLegendreJumper(
                     orders=orders, J=J, store_p_values=False
                 )
-                ref._marginal_beliefs = lambda: _itplj_ref_marginal_beliefs(ref)
-                ref._independent_transition = lambda lm: (
+                # ``ref`` is bound as a default argument (not closed over) so each
+                # iteration's monkeypatch pins its own instance rather than the
+                # loop variable's final value.
+                ref._marginal_beliefs = lambda ref=ref: _itplj_ref_marginal_beliefs(ref)
+                ref._independent_transition = lambda lm, ref=ref: (
                     _itplj_ref_independent_transition(ref, lm)
                 )
 

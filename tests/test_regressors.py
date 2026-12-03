@@ -42,13 +42,13 @@ class TestConformalRidgeRegressor:
         assert Gamma.upper < np.inf
 
     def test_infinite_interval_before_min_training(self):
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         cp.learn_initial_training_set(np.array([[1, 0]]), np.array([1.0]))
         Gamma = cp.predict(np.array([0, 1]), epsilon=0.1)
         assert Gamma.lower == -np.inf or Gamma.upper == np.inf
 
     def test_learn_one_no_initial_training(self):
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         cp.learn_one(np.array([1.0, 2.0]), 3.0)
         assert cp.X.shape == (1, 2)
         assert cp.y[0] == 3.0
@@ -56,7 +56,7 @@ class TestConformalRidgeRegressor:
     def test_sherman_morrison_matches_recompute(self, linear_dataset):
         """Sherman-Morrison update should give same result as full recomputation."""
         X, y = linear_dataset
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         cp.learn_initial_training_set(X[:20], y[:20])
 
         # Learn one more via incremental update
@@ -70,7 +70,7 @@ class TestConformalRidgeRegressor:
         assert np.allclose(XTXinv_incremental, XTXinv_full, atol=1e-10)
 
     def test_minimum_training_set(self):
-        cp = ConformalRidgeRegressor()
+        cp = ConformalRidgeRegressor(rnd_state=0)
         assert cp.minimum_training_set(0.1) == 20
         assert cp.minimum_training_set(0.1, "upper") == 10
         assert cp.minimum_training_set(0.05) == 40
@@ -133,7 +133,7 @@ class TestConformalRidgeRegressor:
 
     def test_vectorised_l_and_u_drops_test_point(self):
         """l_dic/u_dic hold exactly n - 1 ranked cut-points (test point excluded)."""
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         rng = np.random.default_rng(2)
         n = 12
         A = rng.normal(size=n)
@@ -156,7 +156,7 @@ class TestConformalRidgeRegressor:
 
     def test_change_ridge_parameter(self, linear_dataset):
         X, y = linear_dataset
-        cp = ConformalRidgeRegressor(a=0.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=0.0, warnings=False, rnd_state=0)
         cp.learn_initial_training_set(X[:20], y[:20])
 
         cp.change_ridge_parameter(5.0)
@@ -178,7 +178,7 @@ class TestConformalRidgeRegressor:
         X = rng.normal(size=(n, p))
         y = X.sum(axis=1) + rng.normal(scale=0.2, size=n)
 
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False, verbose=0)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, verbose=0, rnd_state=0)
         cp.learn_initial_training_set(X, y)
 
         def gcv_inverse(a):
@@ -236,7 +236,7 @@ class TestKernelConformalRidgeRegressor:
         X, y = linear_dataset
         epsilon = 0.1
         ker = GaussianKernel(sigma=1.0)
-        cp = KernelConformalRidgeRegressor(a=1.0, kernel=ker, warnings=False)
+        cp = KernelConformalRidgeRegressor(a=1.0, kernel=ker, warnings=False, rnd_state=0)
 
         n_init = cp.minimum_training_set(epsilon)
         cp.learn_initial_training_set(X[:n_init], y[:n_init])
@@ -276,7 +276,7 @@ class TestMultiLevelPredict:
         """Kernel ridge regressor with list of epsilons."""
         X, y = linear_dataset
         ker = GaussianKernel(sigma=1.0)
-        cp = KernelConformalRidgeRegressor(a=1.0, kernel=ker, warnings=False)
+        cp = KernelConformalRidgeRegressor(a=1.0, kernel=ker, warnings=False, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
 
         epsilons = [0.05, 0.1, 0.2]
@@ -471,7 +471,7 @@ class TestLassoCrashGuard:
         """Lasso predict should return (-inf, inf) before training."""
         from online_cp.regressors import ConformalLassoRegressor
 
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         result = cp.predict(np.array([1.0, 2.0, 3.0]))
         assert result.lower == -np.inf
         assert result.upper == np.inf
@@ -480,7 +480,7 @@ class TestLassoCrashGuard:
         """Lasso predict with multiple epsilons before training."""
         from online_cp.regressors import ConformalLassoRegressor
 
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         result = cp.predict(np.array([1.0, 2.0]), epsilon=[0.05, 0.1])
         assert isinstance(result, MultiLevelPredictionSet)
         assert result[0.05].lower == -np.inf

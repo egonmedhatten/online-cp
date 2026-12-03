@@ -1,6 +1,6 @@
 import numpy as np
 
-from online_cp import ConformalNearestNeighboursClassifier, ConformalRidgeRegressor
+from online_cp import ConformalLogisticRegression, ConformalNearestNeighboursClassifier, ConformalRidgeRegressor
 from online_cp.betting import ParticleFilterStrategy
 
 
@@ -54,3 +54,17 @@ def test_classifier_rng():
     rng = np.random.default_rng(456)
     clf = ConformalNearestNeighboursClassifier(rnd_state=rng)
     assert clf.rnd_gen is rng
+
+
+def test_logistic_rng_int():
+    # Ensure int seed still works.
+    cp1 = ConformalLogisticRegression(rnd_state=42)
+    cp2 = ConformalLogisticRegression(rnd_state=42)
+    assert np.all(cp1.rnd_gen.random(5) == cp2.rnd_gen.random(5))
+
+
+def test_logistic_rng_generator():
+    # Ensure a shared Generator is used (not cloned).
+    rng = np.random.default_rng(42)
+    cp = ConformalLogisticRegression(rnd_state=rng)
+    assert cp.rnd_gen is rng

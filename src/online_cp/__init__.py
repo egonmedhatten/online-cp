@@ -63,6 +63,9 @@ from online_cp._serialization import (
     register_callable as register_callable,
 )
 from online_cp.classifiers import (
+    ConformalLogisticRegression as ConformalLogisticRegression,
+)
+from online_cp.classifiers import (
     ConformalMondrianForestClassifier as ConformalMondrianForestClassifier,
 )
 from online_cp.classifiers import (

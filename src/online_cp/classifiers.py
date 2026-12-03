@@ -82,6 +82,7 @@ from online_cp.prediction_set import (
 __all__ = [
     "ConformalNearestNeighboursClassifier",
     "ConformalSupportVectorMachine",
+    "ConformalLogisticRegression",
     "ConformalPredictionSet",  # deprecated (use DiscretePredictionSet)
     "MultiLevelPredictionSet",
     "ConformalMondrianTreeClassifier",
@@ -2049,6 +2050,642 @@ def _smo_solve(K, y, C, tol=1e-3, max_iter=5000, warm_start=None):
         b = 0.0
 
     return alpha, b
+
+
+# ---------------------------------------------------------------------------
+# Logistic-regression conformal classifier
+# ---------------------------------------------------------------------------
+
+try:
+    from ._logistic_solver import (
+        _newton_binary_dual_impl,
+        _newton_binary_dual_numba,
+        _newton_binary_primal_impl,
+        _newton_binary_primal_numba,
+        _newton_softmax_dual_impl,
+        _newton_softmax_dual_numba,
+        _newton_softmax_primal_impl,
+        _newton_softmax_primal_numba,
+        _rank_pvalues_impl,
+        _rank_pvalues_numba,
+    )
+except ImportError:
+    from _logistic_solver import (
+        _newton_binary_dual_impl,
+        _newton_binary_dual_numba,
+        _newton_binary_primal_impl,
+        _newton_binary_primal_numba,
+        _newton_softmax_dual_impl,
+        _newton_softmax_dual_numba,
+        _newton_softmax_primal_impl,
+        _newton_softmax_primal_numba,
+        _rank_pvalues_impl,
+        _rank_pvalues_numba,
+    )
+
+
+class ConformalLogisticRegression(ConformalClassifier):
+    r"""Conformal classifier using L2-regularized logistic / softmax regression.
+
+    For each candidate label the *exactly converged* maximum-likelihood estimate
+    of an L2-regularized logistic (binary) or softmax (multiclass) model is
+    solved on the augmented bag $\{\text{train} \cup (x_{\text{test}}, y_{\text{cand}})\}$
+    by damped Newton--IRLS to a tight gradient tolerance
+    ($\|\nabla L\|_\infty \le \texttt{newton\_tol}$), so the converged weights are
+    independent of the initialization. The nonconformity of every point in the
+    augmented bag under that MLE yields a conformal p-value per candidate label;
+    labels with p-value above ``epsilon`` form the prediction set.
+
+    Two nonconformity measures are available via ``nonconformity``:
+
+    ``'margin'`` *(default, binary only)* — signed logit margin
+    $-\,z_i\,(w^\top x_i + b)$, where $z_i \in \{-1, +1\}$. Continuous, no ties.
+
+    ``'probability'`` — $-\log \hat p(y_i \mid x_i)$ (binary:
+    $\log(1 + e^{-z_i s_i})$; multiclass: the softmax log-loss). Multiclass
+    always uses this measure.
+
+    Both are valid (coverage-guaranteed) under exchangeability.
+
+    The solver automatically switches between a *primal* (in $w$) and a *dual*
+    (representer, in $\beta$ with $w = X^\top \beta$) Newton system: the dual is
+    used when $t < d$ (fewer unknowns) and the Gram matrix $G = X X^\top$ is
+    available; otherwise the primal is used. A warm-start cache makes the
+    predict $\to$ learn streaming loop cost zero extra solves.
+
+    Parameters
+    ----------
+    a : float, default 1.0
+        L2 regularization strength. Matches the ``a`` naming of
+        :class:`ConformalRidgeRegressor`. For sklearn parity, $a = 1 / (2C)$.
+    fit_intercept : bool, default True
+        If True, an unpenalized intercept is fitted. If False, the model is
+        forced through the origin (the objective is then coercive even on
+        single-class data, so no degeneracy short-circuit is applied).
+    nonconformity : str, default 'margin'
+        ``'margin'`` (binary) or ``'probability'``. Multiclass always uses
+        ``'probability'``.
+    label_space : array-like or None, default None
+        The set of possible labels. If None, inferred (and grows) from the data.
+    newton_tol : float, default 1e-11
+        Gradient-infinity-norm tolerance for the Newton solver.
+    newton_max_iter : int, default 100
+        Maximum Newton iterations per solve.
+    dual : {'auto', 'primal', 'dual'}, default 'auto'
+        ``'auto'`` uses the dual iff $t < d$ and the Gram matrix is available;
+        ``'primal'`` always uses the primal; ``'dual'`` always uses the dual
+        (maintaining the Gram matrix even for $t > d$).
+    use_numba : bool or None, default None
+        ``None`` uses the Numba-accelerated kernels when Numba is importable,
+        else the pure-NumPy kernels. ``False`` forces the pure-NumPy backend
+        (useful for testing); ``True`` requires Numba.
+    verbose : int, default 0
+        Verbosity level (accepted for API parity; unused).
+    epsilon : float, default 0.1
+        Default significance level.
+    rnd_state : int, np.random.Generator, or None, default None
+        Seed or Generator for the smoothing-variable generator.
+    n_jobs : int or None, default None
+        Accepted for API parity; the per-label Newton solve is not parallelized.
+    pruning : {'reservoir', 'window'} or PruningStrategy or None, default None
+        Stream-pruning strategy that bounds the retained training bag. Only
+        **strictly-valid** (data-blind) strategies are accepted, so the exact
+        finite-sample coverage guarantee is preserved unchanged.
+    budget : int or None, default None
+        Retained-bag size for reservoir pruning. Must be set together with
+        ``pruning='reservoir'``. With ``budget >= n`` seen, behaviour is
+        identical to no pruning (exact, not just close).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> rng = np.random.default_rng(0)
+    >>> X = np.vstack([rng.normal(-1, 1, (20, 2)), rng.normal(1, 1, (20, 2))])
+    >>> y = np.array([0] * 20 + [1] * 20)
+    >>> clf = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    >>> clf.learn_initial_training_set(X[:30], y[:30])
+    >>> Gamma = clf.predict(np.array([1.5, 0.5]))
+    >>> 1 in Gamma
+    True
+    """
+
+    _SAVE_PARAMS: tuple = (
+        "a",
+        "fit_intercept",
+        "nonconformity",
+        "label_space",
+        "newton_tol",
+        "newton_max_iter",
+        "dual",
+        "use_numba",
+        "verbose",
+        "epsilon",
+        "rnd_state",
+        "n_jobs",
+        "pruning",
+        "budget",
+    )
+    _SAVE_STATE: tuple = ("X", "y", "label_space", "_label_space_fixed", "_reservoir_n_seen", "w_base", "G")
+    _SAVE_CALLABLES: tuple = ()
+
+    def __init__(
+        self,
+        a=1.0,
+        fit_intercept=True,
+        nonconformity="margin",
+        label_space=None,
+        newton_tol=1e-11,
+        newton_max_iter=100,
+        dual="auto",
+        use_numba=None,
+        verbose=0,
+        epsilon=default_epsilon,
+        rnd_state=None,
+        n_jobs=None,
+        pruning: str | None = None,
+        budget: int | None = None,
+    ):
+        if a < 0:
+            raise ValueError(f"a must be non-negative, got {a}")
+        if nonconformity not in ("margin", "probability"):
+            raise ValueError(f"nonconformity must be 'margin' or 'probability', got '{nonconformity}'")
+        if dual not in ("auto", "primal", "dual"):
+            raise ValueError(f"dual must be 'auto', 'primal', or 'dual', got '{dual}'")
+        super().__init__(epsilon=epsilon)
+        self.a = float(a)
+        self.fit_intercept = bool(fit_intercept)
+        self.nonconformity = nonconformity
+        self._label_space_fixed = label_space is not None
+        self.label_space = np.asarray(label_space) if label_space is not None else None
+        self.newton_tol = float(newton_tol)
+        self.newton_max_iter = int(newton_max_iter)
+        self.dual = dual
+        self.verbose = verbose
+        self.rnd_state = rnd_state
+        if isinstance(rnd_state, np.random.Generator):
+            self.rnd_gen = rnd_state
+        else:
+            self.rnd_gen = np.random.default_rng(rnd_state)
+        self.n_jobs = n_jobs
+
+        # Resolve the Numba backend.
+        if use_numba is None:
+            self._use_numba = HAS_NUMBA
+        else:
+            self._use_numba = bool(use_numba)
+            if self._use_numba and not HAS_NUMBA:
+                raise ValueError("use_numba=True but numba is not installed")
+        self.use_numba = use_numba
+
+        # Learned state.
+        self.X = None
+        self.y = np.empty(0)
+        self.w_base = None  # converged MLE on the current bag (warm start)
+        self.G = None  # Gram matrix X X^T (maintained while t <= d, or always if dual='dual')
+        self._candidate_cache = None  # derived; not persisted
+
+        # --- Pruning (budget-bounded stream) ---
+        self.pruning = pruning
+        self.budget = budget
+        if pruning is not None:
+            from ._pruning import validate_strategy
+
+            validate_strategy(pruning)
+            if budget is None:
+                raise ValueError(f"pruning={pruning!r} requires a positive integer budget")
+        self._reservoir = (
+            _make_strategy_buffer(pruning, int(budget), self.rnd_gen) if pruning is not None else None
+        )
+        self._reservoir_n_seen = 0
+
+    # ------------------------------------------------------------------
+    # Label-space helpers
+    # ------------------------------------------------------------------
+
+    def _n_labels(self):
+        return 0 if self.label_space is None else len(self.label_space)
+
+    def _labels_to_z(self, y):
+        r"""Map binary labels to $z \in \{-1, +1\}$ (smaller label -> -1)."""
+        hi = self.label_space[1]
+        return np.where(np.asarray(y) == hi, 1.0, -1.0)
+
+    def _labels_to_idx(self, y):
+        """Map labels to integer indices in ``[0, K)`` (sorted order)."""
+        labels = self.label_space
+        y = np.asarray(y)
+        idx = np.empty(y.shape, dtype=np.int64)
+        for i, lab in enumerate(labels):
+            idx[y == lab] = i
+        return idx
+
+    def _is_degenerate(self, cand_label):
+        """True iff the augmented bag (train + cand_label) is single-class and
+        the intercept would let the MLE diverge (adjustment 2)."""
+        if not self.fit_intercept:
+            return False
+        if self.y.shape[0] == 0:
+            return True
+        return bool(np.all(self.y == cand_label))
+
+    # ------------------------------------------------------------------
+    # Gram-maintenance policy (adjustment 4)
+    # ------------------------------------------------------------------
+
+    def _maintain_gram(self, t):
+        """Whether to keep the Gram matrix at bag size ``t``."""
+        if self.dual == "dual":
+            return True
+        return t <= (self.X.shape[1] if self.X is not None else 0)
+
+    def _should_use_dual(self, t, d, has_G):
+        if self.dual == "primal":
+            return False
+        if self.dual == "dual":
+            return has_G
+        return has_G and t < d
+
+    # ------------------------------------------------------------------
+    # Solvers (dispatch to the pure / Numba kernels)
+    # ------------------------------------------------------------------
+
+    def _solve_binary(self, X, z, warm, G_aug):
+        """Solve the binary MLE on the augmented bag. Returns ``(w, b, conv)``."""
+        t, d = X.shape
+        w0 = warm[0] if warm is not None else np.zeros(d)
+        b0 = warm[1] if warm is not None else 0.0
+        if self._should_use_dual(t, d, G_aug is not None):
+            beta, b, conv = self._binary_dual(G_aug, z, (w0, b0))
+            w = X.T @ beta
+            return w, b, conv
+        if self._use_numba:
+            return _newton_binary_primal_numba(X, z, self.a, w0, b0, self.newton_tol, self.newton_max_iter)
+        return _newton_binary_primal_impl(X, z, self.a, w0, b0, self.newton_tol, self.newton_max_iter)
+
+    def _binary_dual(self, G, z, warm):
+        t = G.shape[0]
+        # Warm-start in the dual: project the primal warm start onto the
+        # representer form (least-squares beta for w0 = X^T beta).
+        beta0 = np.zeros(t)
+        b0 = warm[1] if warm is not None else 0.0
+        if self._use_numba:
+            return _newton_binary_dual_numba(G, z, self.a, beta0, b0, self.newton_tol, self.newton_max_iter)
+        return _newton_binary_dual_impl(G, z, self.a, beta0, b0, self.newton_tol, self.newton_max_iter)
+
+    def _solve_multiclass(self, X, yidx, K, warm, G_aug):
+        """Solve the full-K softmax MLE. Returns ``(W, b, conv)``."""
+        t, d = X.shape
+        W0 = warm[0] if warm is not None else np.zeros((K, d))
+        b0 = warm[1] if warm is not None else np.zeros(K)
+        if self._should_use_dual(t, d, G_aug is not None):
+            Gamma, b, conv = self._softmax_dual(G_aug, yidx, K, (W0, b0))
+            W = Gamma.T @ X
+            return W, b, conv
+        if self._use_numba:
+            return _newton_softmax_primal_numba(X, yidx, K, self.a, W0, b0, self.newton_tol, self.newton_max_iter)
+        return _newton_softmax_primal_impl(X, yidx, K, self.a, W0, b0, self.newton_tol, self.newton_max_iter)
+
+    def _softmax_dual(self, G, yidx, K, warm):
+        t = G.shape[0]
+        Gamma0 = np.zeros((t, K))
+        b0 = warm[1] if warm is not None else np.zeros(K)
+        if self._use_numba:
+            return _newton_softmax_dual_numba(G, yidx, K, self.a, Gamma0, b0, self.newton_tol, self.newton_max_iter)
+        return _newton_softmax_dual_impl(G, yidx, K, self.a, Gamma0, b0, self.newton_tol, self.newton_max_iter)
+
+    # ------------------------------------------------------------------
+    # Scores
+    # ------------------------------------------------------------------
+
+    def _binary_scores(self, X, z, w, b):
+        s = X @ w + b
+        if self.nonconformity == "margin":
+            return -z * s
+        return np.logaddexp(0.0, -z * s)
+
+    def _multiclass_scores(self, X, yidx, K, W, b):
+        Z = X @ W.T + b
+        Zmax = np.max(Z, axis=1)
+        logsumexp = Zmax + np.log(np.sum(np.exp(Z - Zmax[:, None]), axis=1))
+        return logsumexp - Z[np.arange(X.shape[0]), yidx]
+
+    # ------------------------------------------------------------------
+    # Gram construction
+    # ------------------------------------------------------------------
+
+    def _build_augmented_gram(self, x):
+        """Return the (n+1, n+1) Gram of the augmented bag, or None."""
+        if self.G is None:
+            return None
+        n = self.G.shape[0]
+        g = self.X @ x
+        kappa = float(x @ x)
+        G_aug = np.empty((n + 1, n + 1))
+        G_aug[:n, :n] = self.G
+        G_aug[:n, n] = g
+        G_aug[n, :n] = g
+        G_aug[n, n] = kappa
+        return G_aug
+
+    def _extend_gram(self, x):
+        """Extend the stored Gram matrix with a new row/col (in place)."""
+        if self.G is None:
+            return
+        n = self.G.shape[0]
+        g = self.X @ x
+        kappa = float(x @ x)
+        G_new = np.empty((n + 1, n + 1))
+        G_new[:n, :n] = self.G
+        G_new[:n, n] = g
+        G_new[n, :n] = g
+        G_new[n, n] = kappa
+        self.G = G_new
+
+    # ------------------------------------------------------------------
+    # Learning
+    # ------------------------------------------------------------------
+
+    def learn_initial_training_set(self, X: NDArray[np.floating[Any]], y: NDArray[Any]) -> None:
+        """Store the initial training bag and (re)build the Gram matrix."""
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        y = np.asarray(y)
+        if self._label_space_fixed:
+            unknown = set(np.unique(y)) - set(self.label_space)
+            if unknown:
+                raise ValueError(f"Labels {sorted(unknown)} not in declared label_space {self.label_space.tolist()}")
+        elif self.label_space is None:
+            self.label_space = np.unique(y)
+        else:
+            self.label_space = np.sort(np.unique(np.concatenate([self.label_space, np.unique(y)])))
+
+        self.X = X.copy()
+        self.y = y.copy()
+
+        # Reservoir pruning: seed from a uniform random subset of the initial bag.
+        if self._reservoir is not None:
+            n = self.X.shape[0]
+            self._reservoir_n_seen = n
+            if n > self.budget:
+                if self.pruning == "reservoir":
+                    keep = np.sort(self.rnd_gen.choice(n, size=self.budget, replace=False))
+                else:  # window
+                    keep = np.arange(n - self.budget, n)
+                self.X = self.X[keep]
+                self.y = self.y[keep]
+
+        # (Re)build the Gram matrix on the retained bag.
+        self.G = self.X @ self.X.T if self._maintain_gram(self.X.shape[0]) else None
+        # Invalidate the candidate cache (the bag changed). The warm start is
+        # reset to zeros (a valid cold-start) so that it is always a well-formed
+        # tuple (never None/NaN) and serialises cleanly.
+        self._candidate_cache = None
+        d = self.X.shape[1]
+        K = self._n_labels()
+        if K == 2:
+            self.w_base = (np.zeros(d), 0.0)
+        elif K > 2:
+            self.w_base = (np.zeros((K, d)), np.zeros(K))
+        else:
+            self.w_base = None
+
+    def learn_one(self, x: NDArray[np.floating[Any]], y: Any, precomputed: dict | None = None) -> None:
+        """Learn a single new example.
+
+        If ``precomputed`` (from a prior :meth:`predict` with
+        ``return_update=True``) or the implicit candidate cache matches ``x``,
+        the converged MLE for the augmented bag is already known, so the warm
+        start is updated with **zero** extra solves.
+        """
+        x = np.atleast_1d(x).ravel()
+
+        # Pruning: decide accept/evict *before* touching state.
+        if self._reservoir is not None:
+            self._reservoir_n_seen += 1
+            eviction = self._reservoir.decide(self._reservoir_n_seen)
+        else:
+            eviction = -1
+
+        # Enforce label-space policy.
+        if self._label_space_fixed:
+            if y not in self.label_space:
+                raise ValueError(f"Label {y} not in declared label_space {self.label_space.tolist()}")
+        elif self.label_space is None:
+            self.label_space = np.array([y])
+        elif y not in self.label_space:
+            self.label_space = np.sort(np.append(self.label_space, y))
+
+        # Discard: reservoir at capacity and this example lost the draw.
+        if eviction is None:
+            self._candidate_cache = None
+            return
+
+        # --- Cache hit (adjustment 3): reuse the converged MLE, zero solves. ---
+        cache = precomputed if precomputed is not None else self._candidate_cache
+        hit = cache is not None and np.array_equal(cache["x"], x) and y in cache.get("weights", {})
+        if hit:
+            self.w_base = cache["weights"][y]  # may be None (degenerate) -> zeros below
+
+        # Extend the Gram matrix from the *old* bag (before appending x), so the
+        # new row/col is [X_old x; x^T X_old, x^T x].
+        t_new = 0 if self.X is None else self.X.shape[0] + 1
+        maintain = self._maintain_gram(t_new)
+        if maintain and self.G is not None:
+            self._extend_gram(x)  # incremental (uses the old self.X)
+        elif not maintain:
+            self.G = None
+
+        # Append the example.
+        if self.X is None:
+            self.X = x.reshape(1, -1)
+            self.y = np.array([y])
+        else:
+            self.X = np.vstack([self.X, x.reshape(1, -1)])
+            self.y = np.append(self.y, y)
+
+        # If the Gram was not maintained incrementally (first example, or the
+        # transition into the t <= d regime), (re)build it on the full bag.
+        if maintain and self.G is None:
+            self.G = self.X @ self.X.T
+
+        # Pruning eviction: drop row/col i of G, row i of X, element i of y.
+        if eviction >= 0:
+            i = eviction
+            if self.G is not None:
+                self.G = _evict_distance_matrix(self.G, i)
+            self.X = np.delete(self.X, i, axis=0)
+            self.y = np.delete(self.y, i)
+            # An eviction changes *which* examples are in the bag, so the warm
+            # start is stale; invalidate it.
+            self.w_base = None
+
+        # If the label space grew (K changed), the parameterisation changed
+        # dimension; invalidate the warm start (adjustment 5).
+        if not hit:
+            self.w_base = None
+
+        # A degenerate warm start is stored as zeros (never None/NaN) so the
+        # solver never reads garbage (adjustment 2).
+        if self.w_base is None and self.X is not None and self.X.shape[0] > 0:
+            d = self.X.shape[1]
+            K = self._n_labels()
+            if K == 2:
+                self.w_base = (np.zeros(d), 0.0)
+            elif K > 2:
+                self.w_base = (np.zeros((K, d)), np.zeros(K))
+
+        # Invalidate the candidate cache (the bag changed).
+        self._candidate_cache = None
+
+    # ------------------------------------------------------------------
+    # Prediction
+    # ------------------------------------------------------------------
+
+    def _candidate_p_values(self, x, tau, G_aug):
+        """Compute the per-label p-values and the per-label MLE cache for ``x``."""
+        p_values = {}
+        weights = {}
+        X_aug = self.X_aug(x)  # computed once, shared by all K candidates
+        binary = self._n_labels() == 2
+        for label in self.label_space:
+            if self._is_degenerate(label):
+                p_values[label] = tau
+                weights[label] = None
+                continue
+            if binary:
+                y_aug = np.append(self.y, label)
+                z_aug = self._labels_to_z(y_aug)
+                w, b, _conv = self._solve_binary(X_aug, z_aug, self.w_base, G_aug)
+                scores = self._binary_scores(X_aug, z_aug, w, b)
+                weights[label] = (w, b)
+            else:
+                y_aug = np.append(self.y, label)
+                yidx_aug = self._labels_to_idx(y_aug)
+                K = self._n_labels()
+                W, b, _conv = self._solve_multiclass(X_aug, yidx_aug, K, self.w_base, G_aug)
+                scores = self._multiclass_scores(X_aug, yidx_aug, K, W, b)
+                weights[label] = (W, b)
+            p_values[label] = self._rank_pvalues(scores, tau)
+        return p_values, weights
+
+    def X_aug(self, x):
+        """The augmented feature matrix (train + x)."""
+        if self.X is None:
+            return x.reshape(1, -1)
+        return np.vstack([self.X, x.reshape(1, -1)])
+
+    def _rank_pvalues(self, scores, tau):
+        if self._use_numba:
+            return float(_rank_pvalues_numba(np.ascontiguousarray(scores), tau))
+        return float(_rank_pvalues_impl(scores, tau))
+
+    def predict(
+        self,
+        x: NDArray[np.floating[Any]],
+        epsilon: float | NDArray[np.floating[Any]] | None = None,
+        return_p_values: bool = False,
+        return_update: bool = False,
+        verbose: int = 0,
+    ) -> ConformalPredictionSet | MultiLevelPredictionSet:
+        r"""Compute the conformal prediction set for object ``x``.
+
+        For each candidate label the exactly-converged MLE is solved on the
+        augmented bag and the nonconformity scores yield a conformal p-value;
+        labels with p-value above ``epsilon`` form the set.
+
+        Parameters
+        ----------
+        x : ndarray of shape (d,)
+            Test object.
+        epsilon : float, array-like, or None
+            Significance level(s). If None, uses ``self.epsilon``.
+        return_p_values : bool, default False
+            If True, also return the ``{label: p_value}`` dict.
+        return_update : bool, default False
+            If True, also return the candidate cache (a dict) to reuse in a
+            subsequent :meth:`learn_one`.
+        verbose : int, default 0
+            Verbosity level (unused).
+
+        Returns
+        -------
+        DiscretePredictionSet or MultiLevelPredictionSet, optionally followed by
+        the p-value dict and/or the candidate cache.
+        """
+        if epsilon is None:
+            epsilon = self.epsilon
+        x = np.atleast_1d(x).ravel()
+        tau = self.rnd_gen.uniform()
+
+        if self.label_space is None or self.X is None or self.y.shape[0] == 0:
+            # No training data: every known label has p-value tau (so the set is
+            # the whole label space); if no label space is known, the set is empty.
+            if self.label_space is None:
+                p_values = {}
+                if hasattr(epsilon, "__iter__"):
+                    Gamma = MultiLevelPredictionSet({eps: DiscretePredictionSet(np.array([]), eps) for eps in epsilon})
+                else:
+                    Gamma = DiscretePredictionSet(np.array([]), epsilon)
+            else:
+                p_values = {label: tau for label in self.label_space}
+                Gamma = self._compute_Gamma(p_values, epsilon)
+            if return_update:
+                return (Gamma, p_values, None) if return_p_values else (Gamma, None)
+            return (Gamma, p_values) if return_p_values else Gamma
+
+        # K=1: only one possible label; the p-value is always tau.
+        if self._n_labels() == 1:
+            p_values = {self.label_space[0]: tau}
+            Gamma = self._compute_Gamma(p_values, epsilon)
+            if return_update:
+                return (Gamma, p_values, None) if return_p_values else (Gamma, None)
+            return (Gamma, p_values) if return_p_values else Gamma
+
+        G_aug = self._build_augmented_gram(x)
+        p_values, weights = self._candidate_p_values(x, tau, G_aug)
+        Gamma = self._compute_Gamma(p_values, epsilon)
+        self._candidate_cache = {"x": x, "weights": weights, "p_values": p_values}
+
+        if return_update:
+            cache = self._candidate_cache
+            if return_p_values:
+                return Gamma, p_values, cache
+            return Gamma, cache
+        if return_p_values:
+            return Gamma, p_values
+        return Gamma
+
+    def compute_p_value(self, x, y, return_update: bool = False):
+        """Compute the conformal p-value for a single (x, y) pair."""
+        x = np.atleast_1d(x).ravel()
+        tau = self.rnd_gen.uniform()
+
+        if self.X is None or self.y.shape[0] == 0:
+            return (tau, None) if return_update else tau
+
+        G_aug = self._build_augmented_gram(x)
+        if self._is_degenerate(y):
+            p_value = tau
+            weight = None
+        else:
+            binary = self._n_labels() == 2
+            if binary:
+                y_aug = np.append(self.y, y)
+                z_aug = self._labels_to_z(y_aug)
+                w, b, _conv = self._solve_binary(self.X_aug(x), z_aug, self.w_base, G_aug)
+                scores = self._binary_scores(self.X_aug(x), z_aug, w, b)
+                weight = (w, b)
+            else:
+                y_aug = np.append(self.y, y)
+                yidx_aug = self._labels_to_idx(y_aug)
+                K = self._n_labels()
+                W, b, _conv = self._solve_multiclass(self.X_aug(x), yidx_aug, K, self.w_base, G_aug)
+                scores = self._multiclass_scores(self.X_aug(x), yidx_aug, K, W, b)
+                weight = (W, b)
+            p_value = self._rank_pvalues(scores, tau)
+
+        if return_update:
+            return p_value, {"x": x, "weights": {y: weight}, "p_values": {y: p_value}}
+        return p_value
 
 
 # ---------------------------------------------------------------------------

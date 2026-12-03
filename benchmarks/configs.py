@@ -59,6 +59,7 @@ def _regression_configs():
 
 def _classification_configs():
     from online_cp import (
+        ConformalLogisticRegression,
         ConformalNearestNeighboursClassifier,
         ConformalSupportVectorMachine,
     )
@@ -68,6 +69,12 @@ def _classification_configs():
         {
             "name": "KNN(k=3)",
             "factory": lambda: ConformalNearestNeighboursClassifier(k=3),
+            "task": "classification",
+            "binary_only": False,
+        },
+        {
+            "name": "Logistic(a=1)",
+            "factory": lambda: ConformalLogisticRegression(a=1.0),
             "task": "classification",
             "binary_only": False,
         },

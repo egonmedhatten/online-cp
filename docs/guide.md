@@ -77,6 +77,7 @@ All classifiers produce `DiscretePredictionSet` objects — sets of labels guara
 |-------|----------------------|-----------|-------|
 | `ConformalNearestNeighboursClassifier` | $O(n)$ | General purpose, any metric space | Default choice. Supports custom distance functions. |
 | `ConformalSupportVectorMachine` | $O(n^2)$ in worst case | Kernel-based decision boundary | Uses SMO solver; powerful but slower. |
+| `ConformalLogisticRegression` | $O(d^3)$ per step (primal) | Linear decision boundary, multiclass | Exactly-converged L2-regularized logistic/softmax MLE; Numba-accelerated. |
 
 !!! note "Mondrian variants"
     Wrap in `MondrianConformalClassifier` for **label-conditional coverage** (validity within each class).
@@ -92,6 +93,10 @@ model = ConformalNearestNeighboursClassifier(k=3)
 # With SVM (kernel-based)
 from online_cp import ConformalSupportVectorMachine, GaussianKernel
 model = ConformalSupportVectorMachine(kernel=GaussianKernel(sigma=1.0), C=1.0)
+
+# With logistic regression (linear, multiclass)
+from online_cp import ConformalLogisticRegression
+model = ConformalLogisticRegression(a=1.0)
 ```
 
 ---

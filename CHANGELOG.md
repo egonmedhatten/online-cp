@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`ConformalLogisticRegression`** — a conformal classifier whose nonconformity
+  measure comes from the *exactly converged* MLE of L2-regularized logistic
+  regression (binary) or full-$K$ softmax regression (multiclass), solved by
+  damped Newton–IRLS to $\|\nabla L\|_\infty \le 10^{-11}$ so the answer is
+  independent of the initialization. Supports an L2 strength `a` (sklearn parity
+  $a = 1/(2C)$), an unpenalized `fit_intercept`, `margin` / `probability`
+  nonconformity, automatic primal/dual (representer) switching, a warm-start
+  candidate cache that makes the predict→learn streaming loop cost zero extra
+  solves, and an optional Numba backend (`use_numba`) with a pure-NumPy fallback.
+  See `docs/api/classifiers.md`.
+
 ### Removed
 - **BREAKING: dropped Python 3.9 support; `requires-python` is now `>=3.10`.**
   Two independent reasons made 3.9 untenable:

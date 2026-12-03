@@ -15,6 +15,7 @@ import pytest
 
 from online_cp import (
     ConformalLassoRegressor,
+    ConformalLogisticRegression,
     ConformalNearestNeighboursClassifier,
     ConformalNearestNeighboursRegressor,
     ConformalRidgeRegressor,
@@ -54,6 +55,7 @@ def _classifiers():
     models = [
         ConformalNearestNeighboursClassifier(k=1, label_space=np.array([0, 1]), rnd_state=2),
         ConformalSupportVectorMachine(kernel="rbf", sigma=1.0, C=10.0, label_space=np.array([0, 1]), rnd_state=2),
+        ConformalLogisticRegression(a=1.0, label_space=np.array([0, 1]), rnd_state=2),
     ]
     for m in models:
         m.learn_initial_training_set(X[:60], y[:60])

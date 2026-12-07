@@ -2,8 +2,9 @@
 
 Promoted from development for release v0.3.0.
 
-This module implements Algorithm 2 (Simple Legendre Jumper) and
-Algorithm 3 (Product Legendre Jumper) as described in:
+This module implements Algorithm 2 (Simple Legendre Jumper) and the
+independent-transition Product Legendre Jumper (the exact generative
+baseline for the Variational Legendre Jumper, Algorithm 4) as described in:
 
     "Legendre Jumper Martingale" by Johan Hallberg Szabadváry (2026).
 
@@ -584,10 +585,10 @@ class SimpleLegendreJumper(ConformalTestMartingale):
 class ProductLegendreJumper(ConformalTestMartingale):
     """Product Legendre Jumper betting martingale.
 
-    Maintains a Markov chain over the full Cartesian product state space
+    Maintains a joint state over the full Cartesian product state space
     ``E = E_1 x ... x E_K`` (size ``g^{|K|}``) with **independent** per-degree
-    transitions. The joint transition prior is the product of the independent
-    marginal transitions::
+    Markov transitions. The joint transition prior is the product of the
+    independent marginal transitions::
 
         C_joint(eps) <- C_total * prod_{k in K} ((1 - J) q_{k, n-1}(eps_k)
                                                   + J / |E_k|)

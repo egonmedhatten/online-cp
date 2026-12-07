@@ -1,4 +1,4 @@
-"""Tests for the Legendre jumpers in online_cp.martingale.legendre (Algorithms 2 & 3 from the paper ([LegendreJumper, preprint]))."""
+"""Tests for the Legendre jumpers in online_cp.martingale.legendre (Algorithm 2 and the independent-transition Product Legendre Jumper from the paper ([LegendreJumper, preprint]))."""
 
 import numpy as np
 import pytest
@@ -8,7 +8,6 @@ from scipy.special import eval_legendre, logsumexp
 from online_cp.martingale import (
     STANDARD_GRID,
     CompositeLegendreJumper,
-    IndependentTransitionProductLegendreJumper,
     OptimisticFTRLBarrierLegendreMartingale,
     ProductLegendreJumper,
     SimpleLegendreJumper,
@@ -217,85 +216,6 @@ class TestSimpleLegendreJumper:
 
 
 # ---------------------------------------------------------------------------
-# ProductLegendreJumper tests
-# ---------------------------------------------------------------------------
-
-
-class TestProductLegendreJumper:
-    def test_starts_at_one(self):
-        plj = ProductLegendreJumper(orders=[1, 2])
-        assert plj.logM == 0.0
-        assert np.isclose(plj.M, 1.0)
-
-    def test_grows_under_alternative(self):
-        """Under H1, martingale should grow."""
-        plj = ProductLegendreJumper(orders=[1, 2], J=0.1)
-        rng = np.random.default_rng(42)
-        p_values = rng.beta(0.5, 2, size=200)
-        for p in p_values:
-            plj.update(p)
-        assert plj.logM > 0, f"Expected growth, got logM={plj.logM}"
-
-    def test_bounded_under_null(self):
-        """Under H0, average logM should stay near 0."""
-        rng = np.random.default_rng(456)
-        final_logMs = []
-        for _ in range(10):
-            plj = ProductLegendreJumper(orders=[1, 2], J=0.1)
-            for p in rng.uniform(size=100):
-                plj.update(p)
-            final_logMs.append(plj.logM)
-        assert np.mean(final_logMs) < 5.0
-
-    def test_b_n_nonnegative(self):
-        """b_n should be non-negative on [0, 1]."""
-        plj = ProductLegendreJumper(orders=[1, 2], J=0.1)
-        rng = np.random.default_rng(42)
-        for p in rng.uniform(size=20):
-            plj.update(p)
-        xs = np.linspace(0, 1, 30)
-        for x in xs:
-            assert plj.b_n(x) >= -1e-10, f"b_n({x}) = {plj.b_n(x)}"
-
-    def test_b_n_integrates_to_one(self):
-        """integral_0^1 b_n(u) du should equal 1."""
-        plj = ProductLegendreJumper(orders=[1, 2], J=0.1)
-        rng = np.random.default_rng(42)
-        for p in rng.uniform(size=20):
-            plj.update(p)
-        integral, _ = quad(plj.b_n, 0, 1)
-        assert np.isclose(integral, 1.0, atol=1e-6)
-
-    def test_B_n_boundary_values(self):
-        """B_n(0)=0, B_n(1)=1."""
-        plj = ProductLegendreJumper(orders=[1, 2], J=0.1)
-        rng = np.random.default_rng(42)
-        for p in rng.uniform(size=20):
-            plj.update(p)
-        assert np.isclose(plj.B_n(0), 0.0, atol=1e-10)
-        assert np.isclose(plj.B_n(1), 1.0, atol=1e-4)
-
-    def test_state_space_size(self):
-        """Verify Cartesian product size is g^K."""
-        plj = ProductLegendreJumper(orders=[1, 2, 3])
-        assert plj.N == 5**3  # 125
-
-    def test_three_orders_uses_normalization(self):
-        """For K={1,2,3}, Z deviates from 1 at non-zero corners."""
-        plj = ProductLegendreJumper(orders=[1, 2, 3])
-        # Find a corner state like (0.5, 0.5, 0.5)
-        idx = plj.states.index((0.5, 0.5, 0.5))
-        Z = np.exp(plj._log_Z[idx])
-        expected = 1.0 + (3.0 / 35.0) * 0.5 * 0.5 * 0.5
-        assert np.isclose(Z, expected, atol=1e-12)
-
-    def test_warns_on_large_state_space(self):
-        """Should warn when state space exceeds 500."""
-        with pytest.warns(UserWarning, match="Product state space has"):
-            ProductLegendreJumper(orders=[1, 2, 3, 4])
-
-
-# ---------------------------------------------------------------------------
 # Algorithm 4: Variational Legendre Jumper tests
 # ---------------------------------------------------------------------------
 
@@ -456,7 +376,7 @@ class TestVLJBehaviour:
         assert vlj.logM < 10.0, f"Unexpectedly large under null: logM={vlj.logM}"
 
     def test_differs_from_plj(self):
-        """VLJ and PLJ should differ (different transition dynamics)."""
+        """VLJ and PLJ should differ (mean-field approximation vs exact joint bet)."""
         rng = np.random.default_rng(55)
         p_values = rng.beta(0.5, 0.5, size=100)
 
@@ -535,7 +455,7 @@ class TestExposedBettingDensityConsistency:
         assert worst < 1e-9, f"{cls_name}: worst mismatch {worst:.3e} >= 1e-9"
 
     def test_other_jumpers_b_n_matches_actual_bet(self):
-        """Regression guard: SLJ/PLJ/ITPLJ/OFTRL already satisfy the invariant
+        """Regression guard: SLJ/PLJ/OFTRL already satisfy the invariant
         at machine precision; this test guards against future regressions in
         any of them."""
         rng = np.random.default_rng(42)
@@ -543,7 +463,6 @@ class TestExposedBettingDensityConsistency:
         instances = {
             "SLJ k=2": SimpleLegendreJumper(order=2, J=0.1),
             "PLJ[1,2,3]": ProductLegendreJumper(orders=[1, 2, 3], J=0.1),
-            "ITPLJ[1,2,3]": IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=0.1),
             "OFTRL[1,2,3]": OptimisticFTRLBarrierLegendreMartingale(orders=[1, 2, 3], eta=0.25),
         }
         for name, m in instances.items():
@@ -560,116 +479,95 @@ class TestExposedBettingDensityConsistency:
 
 
 # ---------------------------------------------------------------------------
-# IndependentTransitionProductLegendreJumper (ITPLJ) tests
+# ProductLegendreJumper tests
 # ---------------------------------------------------------------------------
 
 
-class TestITPLJ:
-    """The ITPLJ is the exact generative baseline for the VLJ.
+class TestProductLegendreJumper:
+    """The ProductLegendreJumper is the exact generative baseline for the VLJ.
 
     It keeps the full joint grid ``g^{|K|}`` and applies an *independent*
-    per-degree transition (a product of marginals) instead of the PLJ's global
-    Markov transition, then bets with the exact joint betting function
-    ``prod_k (1 + eps_k P_k(p)) / Z(eps)``. Every state's bet integrates to 1
-    under the null, so the ITPLJ is a strictly pointwise-valid martingale.
+    per-degree transition (a product of marginals), then bets with the exact
+    joint betting function ``prod_k (1 + eps_k P_k(p)) / Z(eps)``. Every
+    state's bet integrates to 1 under the null, so the PLJ is a strictly
+    pointwise-valid martingale.
     """
 
     def test_starts_at_one(self):
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2])
-        assert itplj.logM == 0.0
-        assert np.isclose(itplj.M, 1.0)
+        plj = ProductLegendreJumper(orders=[1, 2])
+        assert plj.logM == 0.0
+        assert np.isclose(plj.M, 1.0)
 
     def test_state_space_size_is_g_pow_K(self):
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3])
-        assert itplj.N == 5**3, f"expected 5^3=125 states, got {itplj.N}"
+        plj = ProductLegendreJumper(orders=[1, 2, 3])
+        assert plj.N == 5**3, f"expected 5^3=125 states, got {plj.N}"
 
     def test_grows_under_alternative(self):
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=0.05)
+        plj = ProductLegendreJumper(orders=[1, 2, 3], J=0.05)
         rng = np.random.default_rng(0)
         for p in rng.beta(0.3, 1.5, size=200):
-            itplj.update(p)
-        assert itplj.logM > 0, f"expected growth, got logM={itplj.logM}"
+            plj.update(p)
+        assert plj.logM > 0, f"expected growth, got logM={plj.logM}"
 
     def test_bounded_under_null(self):
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=0.05)
+        plj = ProductLegendreJumper(orders=[1, 2, 3], J=0.05)
         rng = np.random.default_rng(999)
         for p in rng.uniform(0, 1, size=500):
-            itplj.update(p)
-        assert itplj.logM < 10.0, f"unexpectedly large under null: logM={itplj.logM}"
+            plj.update(p)
+        assert plj.logM < 10.0, f"unexpectedly large under null: logM={plj.logM}"
 
     def test_betting_density_valid(self):
         """The exposed mixture betting density is non-negative and
         integrates to 1 (pointwise validity)."""
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=0.05)
+        plj = ProductLegendreJumper(orders=[1, 2, 3], J=0.05)
         rng = np.random.default_rng(11)
         for p in rng.uniform(0, 1, size=30):
-            itplj.update(p)
-        integral, _ = quad(itplj.b_n, 0, 1)
+            plj.update(p)
+        integral, _ = quad(plj.b_n, 0, 1)
         assert np.isclose(integral, 1.0, atol=1e-8), f"b_n integrates to {integral}"
         grid = np.linspace(0.0, 1.0, 201)
-        vals = [itplj.b_n(float(u)) for u in grid]
+        vals = [plj.b_n(float(u)) for u in grid]
         assert all(v >= -1e-12 for v in vals), f"b_n negative: min={min(vals)}"
 
-    def test_diverges_from_plj_for_K3(self):
-        """The independent transition differs from the PLJ's global transition,
-        so for |K|=3 the ITPLJ and PLJ trajectories must differ (on a partial
-        shift, the independent transition redirects capital differently)."""
-        rng = np.random.default_rng(55)
-        p_values = rng.beta(0.5, 0.5, size=100)
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=0.1)
-        plj = ProductLegendreJumper(orders=[1, 2, 3], J=0.1)
-        for p in p_values:
-            itplj.update(p)
-            plj.update(p)
-        assert not np.isclose(itplj.logM, plj.logM, atol=1e-6), (
-            f"ITPLJ and PLJ unexpectedly identical: {itplj.logM} vs {plj.logM}"
-        )
+    def test_three_orders_uses_normalization(self):
+        """For K={1,2,3}, Z deviates from 1 at non-zero corners."""
+        plj = ProductLegendreJumper(orders=[1, 2, 3])
+        # Find a corner state like (0.5, 0.5, 0.5)
+        idx = plj.states.index((0.5, 0.5, 0.5))
+        Z = np.exp(plj._log_Z[idx])
+        expected = 1.0 + (3.0 / 35.0) * 0.5 * 0.5 * 0.5
+        assert np.isclose(Z, expected, atol=1e-12)
 
-    def test_matches_plj_at_J1(self):
-        """At J=1 the independent transition is a full re-randomization, which
-        coincides with the PLJ's global transition (both become uniform). The
-        two must agree bit-for-bit."""
-        rng = np.random.default_rng(3)
-        p_values = rng.uniform(0, 1, size=50)
-        itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], J=1.0)
-        plj = ProductLegendreJumper(orders=[1, 2, 3], J=1.0)
-        for p in p_values:
-            itplj.update(p)
-            plj.update(p)
-        # Both become the uniform re-randomization transition; trajectories
-        # agree up to floating-point rounding.
-        np.testing.assert_allclose(
-            itplj.log_martingale_values,
-            plj.log_martingale_values,
-            rtol=1e-9,
-            atol=1e-12,
-        )
+    def test_warns_on_large_state_space(self):
+        """Should warn when state space exceeds 500."""
+        with pytest.warns(UserWarning, match="Product state space has"):
+            ProductLegendreJumper(orders=[1, 2, 3, 4])
 
-    def test_vlj_prior_is_tensor_product_of_itplj_marginals(self):
+    def test_vlj_prior_is_tensor_product_of_plj_marginals(self):
         """The VLJ's per-degree independent-transition prior is the tensor
-        product of the ITPLJ's per-degree marginals — the theoretical link that
-        the VLJ factorizes the ITPLJ's joint prior. We verify on the step-0
+        product of the PLJ's per-degree marginals — the theoretical link that
+        the VLJ factorizes the PLJ's joint prior. We verify on the step-0
         prior (both uniform, so marginals are uniform 1/g) and confirm the
-        ITPLJ's joint independent-transition distribution is a product of
+        PLJ's joint independent-transition distribution is a product of
         marginals (no coupling)."""
         orders = [1, 2, 3]
-        itplj = IndependentTransitionProductLegendreJumper(orders=orders, J=0.2)
+        plj = ProductLegendreJumper(orders=orders, J=0.2)
         # After the first independent transition from the uniform prior, the
         # joint state should factorize as a product of per-degree marginals.
-        joint_log = itplj._independent_transition(itplj._marginal_beliefs())
+        joint_log = plj._independent_transition(plj._marginal_beliefs())
         joint = np.exp(joint_log - logsumexp(joint_log))
         # Marginalize per degree and check the joint equals the product.
-        g = itplj.g
+        g = plj.g
         margs = []
         for k in range(3):
             m = np.zeros(g)
             for v in range(g):
-                m[v] = joint[itplj._states_array[:, k] == itplj.epsilon_grid[v]].sum()
+                m[v] = joint[plj._states_array[:, k] == plj.epsilon_grid[v]].sum()
             margs.append(m)
-        for i in range(itplj.N):
+        for i in range(plj.N):
             prod = 1.0
             for k in range(3):
-                v = np.searchsorted(itplj.epsilon_grid, itplj._states_array[i, k])
+                v = np.searchsorted(plj.epsilon_grid, plj._states_array[i, k])
                 prod *= margs[k][v]
             assert np.isclose(joint[i], prod, rtol=1e-9, atol=1e-12), (
                 f"joint state {i}: {joint[i]} != product of marginals {prod}"
@@ -677,11 +575,11 @@ class TestITPLJ:
 
 
 # ---------------------------------------------------------------------------
-# IndependentTransitionProductLegendreJumper performance-path equivalence tests
+# ProductLegendreJumper performance-path equivalence tests
 # ---------------------------------------------------------------------------
 
 
-def _itplj_ref_marginal_beliefs(m):
+def _plj_ref_marginal_beliefs(m):
     """Frozen reference marginalization: one boolean-masked ``logsumexp`` per
     ``(degree, grid value)`` pair. This is the pre-optimization implementation,
     kept verbatim so the batched gather cannot drift silently."""
@@ -695,7 +593,7 @@ def _itplj_ref_marginal_beliefs(m):
     return out
 
 
-def _itplj_ref_independent_transition(m, log_marg):
+def _plj_ref_independent_transition(m, log_marg):
     """Frozen reference transition: ``searchsorted`` recomputed per step, as
     before the coordinate cache existed."""
     log_marg = log_marg - m._log_total
@@ -709,17 +607,17 @@ def _itplj_ref_independent_transition(m, log_marg):
     return log_C_next + m._log_total
 
 
-class TestITPLJFastPath:
-    """Guard the vectorized ITPLJ marginalization against the frozen masked loop.
+class TestProductLegendreJumperFastPath:
+    """Guard the vectorized PLJ marginalization against the frozen masked loop.
 
-    The ITPLJ hot path was vectorized: the ``K * g`` marginal beliefs are now
+    The PLJ hot path was vectorized: the ``K * g`` marginal beliefs are now
     gathered into one contiguous ``(K * g, g ** (K - 1))`` index matrix built
     once at init and reduced by a single batched ``logsumexp``, and the grid
     coordinates used by the transition are cached instead of re-derived with
     ``searchsorted`` every step. The gather preserves the per-row summand order
     of the boolean mask, so the pairwise summation tree — and therefore every
     martingale digit — is unchanged. These tests pin that claim so a future
-    refactor cannot silently perturb the trajectories the paper's ITPLJ numbers
+    refactor cannot silently perturb the trajectories the paper's PLJ numbers
     were produced with.
     """
 
@@ -727,7 +625,7 @@ class TestITPLJFastPath:
         """Row ``k * g + v`` of the cached index matrix selects exactly the
         joint states the boolean mask selects, in the same order."""
         for orders in ([1, 2], [1, 2, 3], [2, 3, 5]):
-            m = IndependentTransitionProductLegendreJumper(
+            m = ProductLegendreJumper(
                 orders=orders, J=0.1, store_p_values=False
             )
             assert m._marg_rows.shape == (m.K * m.g, m.g ** (m.K - 1))
@@ -744,7 +642,7 @@ class TestITPLJFastPath:
         """Batched gather == masked loop, bit for bit (not merely close)."""
         rng = np.random.default_rng(7)
         for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4], [2, 3, 5]):
-            m = IndependentTransitionProductLegendreJumper(
+            m = ProductLegendreJumper(
                 orders=orders, J=0.1, store_p_values=False
             )
             for _ in range(4):
@@ -752,7 +650,7 @@ class TestITPLJFastPath:
                 # genuinely order-sensitive rather than trivially equal.
                 m._log_C = rng.normal(size=m.N) - 5.0
                 np.testing.assert_array_equal(
-                    m._marginal_beliefs(), _itplj_ref_marginal_beliefs(m)
+                    m._marginal_beliefs(), _plj_ref_marginal_beliefs(m)
                 )
 
     def test_trajectory_bit_identical_to_reference(self):
@@ -762,18 +660,18 @@ class TestITPLJFastPath:
                 rng = np.random.default_rng(7)
                 p_values = rng.beta(0.2, 0.8, size=120)
 
-                fast = IndependentTransitionProductLegendreJumper(
+                fast = ProductLegendreJumper(
                     orders=orders, J=J, store_p_values=False
                 )
-                ref = IndependentTransitionProductLegendreJumper(
+                ref = ProductLegendreJumper(
                     orders=orders, J=J, store_p_values=False
                 )
                 # ``ref`` is bound as a default argument (not closed over) so each
                 # iteration's monkeypatch pins its own instance rather than the
                 # loop variable's final value.
-                ref._marginal_beliefs = lambda ref=ref: _itplj_ref_marginal_beliefs(ref)
+                ref._marginal_beliefs = lambda ref=ref: _plj_ref_marginal_beliefs(ref)
                 ref._independent_transition = lambda lm, ref=ref: (
-                    _itplj_ref_independent_transition(ref, lm)
+                    _plj_ref_independent_transition(ref, lm)
                 )
 
                 for p in p_values:
@@ -787,7 +685,7 @@ class TestITPLJFastPath:
     def test_coordinate_cache_matches_searchsorted(self):
         """The cached ``_coords`` equal the per-step ``searchsorted`` they replace."""
         for orders in ([1, 2], [1, 2, 3], [1, 2, 3, 4, 5]):
-            m = IndependentTransitionProductLegendreJumper(
+            m = ProductLegendreJumper(
                 orders=orders, J=0.1, store_p_values=False
             )
             expected = np.stack(

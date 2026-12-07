@@ -34,6 +34,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      collection). It declares no `Requires-Python`, so pip happily installs it
      there. 3.9 was already not a genuinely testable target.
   The CI matrix now covers 3.10/3.11/3.12.
+- **BREAKING: `ProductLegendreJumper` (Algorithm 3, global Markov transition)
+  removed.** The class that maintained a single Markov chain over the full
+  Cartesian product state space with a *global* transition is removed.
+- **BREAKING: `IndependentTransitionProductLegendreJumper` renamed to
+  `ProductLegendreJumper`.** The independent-transition product Legendre
+  jumper (per-degree Markov transitions, exact joint betting function) is now
+  the public `ProductLegendreJumper`. Code that imported
+  `IndependentTransitionProductLegendreJumper` must update to
+  `ProductLegendreJumper`. Code that imported the old `ProductLegendreJumper`
+  (global transition) has no direct replacement — the closest analogue is the
+  new `ProductLegendreJumper` (independent transitions), which differs for
+  `J < 1` and `|K| >= 2`.
 
 ### Performance
 - **`VariationalLegendreJumper` per-step constant factor reduced ~5–6×.** The

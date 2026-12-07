@@ -53,7 +53,6 @@ from online_cp.betting import FixedStrategy
 from online_cp.martingale import (
     CompositeJumper,
     CompositeLegendreJumper,
-    IndependentTransitionProductLegendreJumper,
     MixtureMartingale,
     OptimisticFTRLBarrierLegendreMartingale,
     PluginMartingale,
@@ -124,10 +123,6 @@ REGISTRY: dict[str, tuple[callable, dict]] = {
     "SimpleLegendreJumper": (lambda: SimpleLegendreJumper(order=1, J=0.1), {"cheap_density": True}),
     "ProductLegendreJumper": (
         lambda: ProductLegendreJumper(orders=[1, 2], J=0.1),
-        {"cheap_density": False},
-    ),
-    "ITPLJ": (
-        lambda: IndependentTransitionProductLegendreJumper(orders=[1, 2], J=0.1),
         {"cheap_density": False},
     ),
     "VariationalLegendreJumper": (

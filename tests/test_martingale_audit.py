@@ -1,10 +1,10 @@
-"""Audit regression tests: trajectory faithfulness vs. reference algorithms,
-the false '0.2 floor' claim, and J=1 analytic constants.
+"""Audit regression tests: trajectory faithfulness vs. reference algorithms
+and J=1 analytic constants.
 
 These tests pin the *exact* trajectory a deterministic sequence should
 produce, using independent reference implementations of the published
 algorithms (ALRW2 Algorithms 8.1, 9.4, 9.5; Legendre Jumper preprint
-Algorithms 2, 3), plus analytic checks (J=1 constants, the ``Z`` normalizer,
+Algorithm 2), plus analytic checks (J=1 constants, the ``Z`` normalizer,
 and the epsilon-grid admissibility bounds).
 """
 
@@ -16,7 +16,6 @@ import pytest
 from scipy.special import eval_legendre
 
 from online_cp.martingale import (
-    IndependentTransitionProductLegendreJumper,
     ProductLegendreJumper,
     SimpleJumper,
     SimpleLegendreJumper,
@@ -87,23 +86,6 @@ def ref_SLJ(p_seq, order, J=0.01, E=None):
     return out
 
 
-def ref_PLJ(p_seq, orders, J=0.01, E=None):
-    if E is None:
-        E = STANDARD_GRID
-    states = np.array(list(itertools.product(E, repeat=len(orders))))
-    Z = np.array([compute_normalization_Z(orders, s) for s in states])
-    capital = np.full(len(states), 1.0 / len(states))
-    out = []
-    for p in p_seq:
-        x = 2 * p - 1
-        L = np.array([eval_legendre(k, x) for k in orders])
-        bets = (1 + states * L).prod(axis=1) / Z
-        total = capital.sum()
-        capital = ((1 - J) * capital + (J / len(states)) * total) * bets
-        out.append(capital.sum())
-    return out
-
-
 class TestTrajectoryFaithfulness:
     def test_simple_jumper_matches_algorithm_8_1(self):
         seq = deterministic_seq_7bit(1)
@@ -122,36 +104,6 @@ class TestTrajectoryFaithfulness:
         vals = _run(SimpleLegendreJumper(order=2, J=0.01, store_p_values=False), seq)
         ref = ref_SLJ(seq, order=2, J=0.01)
         assert np.allclose(vals, ref, rtol=1e-12, atol=1e-12)
-
-    def test_product_legendre_jumper_matches_algorithm_3(self):
-        seq = deterministic_seq_7bit(1)
-        vals = _run(ProductLegendreJumper(orders=[1, 2, 3], J=0.01, store_p_values=False), seq)
-        ref = ref_PLJ(seq, orders=[1, 2, 3], J=0.01)
-        assert np.allclose(vals, ref, rtol=1e-12, atol=1e-12)
-
-    def test_itplj_j1_equals_plj_j1(self):
-        seq = deterministic_seq_7bit(1)
-        a = _run(IndependentTransitionProductLegendreJumper(orders=[1, 2], J=1.0, store_p_values=False), seq)
-        b = _run(ProductLegendreJumper(orders=[1, 2], J=1.0, store_p_values=False), seq)
-        assert np.allclose(a, b, rtol=1e-12, atol=1e-12)
-
-
-class TestZeroPointTwoFloorClaim:
-    """The Legendre Jumper preprint's '0.2 floor' claim is false for the
-    normalized PLJ composite: running the per-rate PLJ components over the
-    100-block (12,800-step) 7-bit-reversal sequence yields a composite mean
-    capital of ~0.1973, not 0.2 (the referee's Appendix counterexample)."""
-
-    def test_composite_mean_is_below_zero_two(self):
-        rates = [1e-4, 1e-3, 1e-2, 1e-1, 1.0]
-        seq = np.array(deterministic_seq_7bit(n_blocks=100))
-        comp = []
-        for J in rates:
-            m = ProductLegendreJumper(orders=[1, 2, 3], J=J, store_p_values=False)
-            for p in seq:
-                m.update(float(p))
-            comp.append(m.M)
-        assert np.isclose(np.mean(comp), 0.197326997687, rtol=1e-9)
 
 
 class TestJ1AnalyticConstants:
@@ -195,7 +147,6 @@ class TestEpsilonGridValidation:
     def test_default_grid_accepted(self):
         SimpleLegendreJumper(order=2)  # should not raise
         ProductLegendreJumper(orders=[1, 2, 3])
-        IndependentTransitionProductLegendreJumper(orders=[1, 2, 3])
 
     def test_out_of_range_grid_rejected(self):
         bad = (-1.0, -0.5, 0.0, 0.5, 1.0)  # |eps| == 1 at the endpoints
@@ -203,8 +154,6 @@ class TestEpsilonGridValidation:
             SimpleLegendreJumper(order=2, epsilon_grid=bad)
         with pytest.raises(ValueError, match="admissible range"):
             ProductLegendreJumper(orders=[1, 2, 3], epsilon_grid=bad)
-        with pytest.raises(ValueError, match="admissible range"):
-            IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], epsilon_grid=bad)
 
 
 class TestEpsilonGridValidationOrderDependent:

@@ -32,7 +32,7 @@ class TestMondrianConformalRegressorRidge:
     def test_pooled_model_contains_all_data(self, ridge_data):
         X_train, y_train, _, _ = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -42,7 +42,7 @@ class TestMondrianConformalRegressorRidge:
     def test_categories_recorded(self, ridge_data):
         X_train, y_train, _, _ = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -52,7 +52,7 @@ class TestMondrianConformalRegressorRidge:
     def test_predict_returns_interval(self, ridge_data):
         X_train, y_train, X_test, _ = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -65,7 +65,7 @@ class TestMondrianConformalRegressorRidge:
         X_train, y_train, X_test, y_test = ridge_data
         epsilon = 0.1
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -88,7 +88,7 @@ class TestMondrianConformalRegressorRidge:
     def test_learn_one_updates_pooled(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -100,7 +100,7 @@ class TestMondrianConformalRegressorRidge:
     def test_compute_p_value(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -110,7 +110,7 @@ class TestMondrianConformalRegressorRidge:
     def test_multi_epsilon(self, ridge_data):
         X_train, y_train, X_test, _ = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -130,7 +130,7 @@ class TestMondrianConformalRegressorKernelRidge:
         X_test, y_test = X[n_train:], y[n_train:]
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0)),
+            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -159,7 +159,7 @@ class TestMondrianConformalClassifier:
         X_test, y_test = X[n_train:], y[n_train:]
 
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1])),
+            base_model=ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -185,7 +185,7 @@ class TestMondrianConformalClassifier:
         y = (X[:, 0] > 0).astype(int)
 
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X, y)
@@ -204,7 +204,7 @@ class TestMondrianTypeChecks:
     def test_repr(self, ridge_data):
         X_train, y_train, _, _ = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -233,7 +233,7 @@ class TestMondrianConformalRegressorLasso:
     def test_predict_returns_interval(self, lasso_data):
         X_train, y_train, X_test, _ = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -246,7 +246,7 @@ class TestMondrianConformalRegressorLasso:
         X_train, y_train, X_test, y_test = lasso_data
         epsilon = 0.2
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -266,7 +266,7 @@ class TestMondrianConformalRegressorLasso:
     def test_compute_p_value(self, lasso_data):
         X_train, y_train, X_test, y_test = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -276,7 +276,7 @@ class TestMondrianConformalRegressorLasso:
     def test_learn_one_incremental(self, lasso_data):
         X_train, y_train, X_test, y_test = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -288,7 +288,7 @@ class TestMondrianConformalRegressorLasso:
         """Test Lasso with multiple epsilon values (exercises v_full fix + search range guard)."""
         X_train, y_train, X_test, _ = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -317,7 +317,7 @@ class TestMondrianConformalRegressorLasso:
         """Test Lasso unsmoothed p-values."""
         X_train, y_train, X_test, y_test = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -339,7 +339,7 @@ class TestMondrianConformalRegressorLasso:
         """Test coverage with multi-epsilon Lasso predictions."""
         X_train, y_train, X_test, y_test = lasso_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -375,7 +375,7 @@ class TestMondrianConformalRegressorLasso:
         y_train = X_train @ beta_sparse + rng.normal(0, 0.3, n_train)
 
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.1),
+            base_model=ConformalLassoRegressor(lam=0.1, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -410,11 +410,20 @@ def svm_data():
     return X[:n_train], y[:n_train], X[n_train : n_train + n_test], y[n_train : n_train + n_test]
 
 
+# NOTE: every ``ConformalSupportVectorMachine`` in this module is given an
+# explicit ``rnd_state``. The SVM draws a fresh smoothed-conformal randomisation
+# ``tau`` from ``self.rnd_gen`` on every ``predict`` call (classifiers.py), and
+# ``MondrianConformalClassifier`` draws its per-category ``tau`` from the *base
+# model's* generator (mondrian/framework.py). An unseeded model therefore draws
+# from OS entropy, so the prediction sets -- and any measured coverage -- vary
+# from run to run even though ``svm_data`` itself is seeded. That made
+# ``test_coverage`` flake on CI (run 482: cov 0.633 < 0.65 on the same SHA that
+# passed runs 480/481/483/484). Seeding makes the tau stream reproducible.
 class TestMondrianConformalClassifierSVM:
     def test_predict_returns_set(self, svm_data):
         X_train, y_train, X_test, _ = svm_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1])),
+            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -426,7 +435,7 @@ class TestMondrianConformalClassifierSVM:
         X_train, y_train, X_test, y_test = svm_data
         epsilon = 0.2
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1])),
+            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -444,7 +453,7 @@ class TestMondrianConformalClassifierSVM:
     def test_learn_one_incremental(self, svm_data):
         X_train, y_train, X_test, y_test = svm_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1])),
+            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -463,7 +472,7 @@ class TestMondrianBoundsParameter:
     def trained_ridge(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -500,7 +509,7 @@ class TestMondrianBoundsKernelRidge:
         y = np.sin(X[:, 0]) + 0.3 * rng.standard_normal(50)
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0)),
+            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X[:40], y[:40])
@@ -514,7 +523,7 @@ class TestMondrianBoundsKernelRidge:
         y = np.sin(X[:, 0]) + 0.3 * rng.standard_normal(50)
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0)),
+            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X[:40], y[:40])
@@ -532,7 +541,7 @@ class TestMondrianPValues:
     def test_p_value_smoothed(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -542,7 +551,7 @@ class TestMondrianPValues:
     def test_p_value_unsmoothed(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -552,7 +561,7 @@ class TestMondrianPValues:
     def test_p_value_bounds_lower(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -562,7 +571,7 @@ class TestMondrianPValues:
     def test_p_value_bounds_upper(self, ridge_data):
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -573,7 +582,7 @@ class TestMondrianPValues:
         """P-values should be approximately uniform under null."""
         X_train, y_train, X_test, y_test = ridge_data
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -603,7 +612,7 @@ class TestMondrianClassifierReturnPValues:
         y = (X[:, 0] > 0).astype(int)
 
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1])),
+            base_model=ConformalNearestNeighboursClassifier(k=5, label_space=np.array([0, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X[:50], y[:50])
@@ -618,7 +627,7 @@ class TestMondrianClassifierReturnPValues:
     def test_return_p_values_svm(self, svm_data):
         X_train, y_train, X_test, _ = svm_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1])),
+            base_model=ConformalSupportVectorMachine(kernel=LinearKernel(), C=10.0, label_space=np.array([-1, 1]), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -640,7 +649,7 @@ class TestMondrianEdgeCases:
         X_train, y_train, X_test, y_test = ridge_data
         # Category function that always returns same category
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=lambda x: "all",
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -656,7 +665,7 @@ class TestMondrianEdgeCases:
             return f"{'p' if x[0] > 0 else 'n'}{'p' if x[1] > 0 else 'n'}"
 
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=fine_cat,
         )
         wrapper.learn_initial_training_set(X_train, y_train)
@@ -682,7 +691,7 @@ class TestMondrianEdgeCases:
         y = X[:, 0] ** 2 + 0.3 * rng.standard_normal(50)
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0)),
+            base_model=KernelConformalRidgeRegressor(a=0.5, kernel=GaussianKernel(sigma=1.0), rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper.learn_initial_training_set(X[:40], y[:40])
@@ -713,7 +722,7 @@ class TestLabelConditionalMondrianClassifier:
         """category_fn='label' creates a label-conditional predictor."""
         X, y = multiclass_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn="label",
         )
         wrapper.learn_initial_training_set(X[:30], y[:30])
@@ -724,7 +733,7 @@ class TestLabelConditionalMondrianClassifier:
         """A 2-arg callable (x, y) -> category works as label-aware."""
         X, y = multiclass_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn=lambda x, y: y,
         )
         wrapper.learn_initial_training_set(X[:30], y[:30])
@@ -734,7 +743,7 @@ class TestLabelConditionalMondrianClassifier:
         """A 1-arg callable still works (object-conditional)."""
         X, y = multiclass_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn=lambda x: "pos" if x[0] > 0 else "neg",
         )
         wrapper.learn_initial_training_set(X[:30], y[:30])
@@ -745,7 +754,7 @@ class TestLabelConditionalMondrianClassifier:
         X, y = multiclass_data
         n_init = 30
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=5),
+            base_model=ConformalNearestNeighboursClassifier(k=5, rnd_state=0),
             category_fn="label",
         )
         wrapper.learn_initial_training_set(X[:n_init], y[:n_init])
@@ -768,7 +777,7 @@ class TestLabelConditionalMondrianClassifier:
         """return_p_values=True works with label-conditional."""
         X, y = multiclass_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn="label",
         )
         wrapper.learn_initial_training_set(X[:30], y[:30])
@@ -782,7 +791,7 @@ class TestLabelConditionalMondrianClassifier:
         """learn_one correctly records label as category."""
         X, y = multiclass_data
         wrapper = MondrianConformalClassifier(
-            base_model=ConformalNearestNeighboursClassifier(k=3),
+            base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
             category_fn="label",
         )
         wrapper.learn_initial_training_set(X[:10], y[:10])
@@ -812,7 +821,7 @@ class TestMondrianTinyCategory:
             return "rare" if x[0] > 100 else "common"
 
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=cat_fn,
         )
         wrapper.learn_initial_training_set(X, y)
@@ -829,7 +838,7 @@ class TestMondrianTinyCategory:
         from online_cp.kernels import GaussianKernel
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(a=1.0, kernel=GaussianKernel(sigma=1.0)),
+            base_model=KernelConformalRidgeRegressor(a=1.0, kernel=GaussianKernel(sigma=1.0), rnd_state=0),
             category_fn=lambda x: "all",
         )
         # Don't train — model.X is None
@@ -840,7 +849,7 @@ class TestMondrianTinyCategory:
     def test_ridge_p_value_before_training(self):
         """p-value with no training data (XTXinv is None) returns tau or 1."""
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalRidgeRegressor(a=1.0),
+            base_model=ConformalRidgeRegressor(a=1.0, rnd_state=0),
             category_fn=lambda x: "all",
         )
         # Smoothed: should return tau (a random number in [0,1])
@@ -853,7 +862,7 @@ class TestMondrianTinyCategory:
     def test_lasso_p_value_before_training(self):
         """Lasso p-value with no training data returns tau or 1."""
         wrapper = MondrianConformalRegressor(
-            base_model=ConformalLassoRegressor(lam=0.5),
+            base_model=ConformalLassoRegressor(lam=0.5, rnd_state=0),
             category_fn=lambda x: "all",
         )
         p = wrapper.compute_p_value(np.array([1.0, 2.0]), 0.5, smoothed=True)
@@ -869,7 +878,7 @@ class TestMondrianTinyCategory:
         beta = np.array([2.0, 0, 1.0, 0, 0])
         y = X @ beta + rng.normal(0, 0.3, n)
 
-        base_model = ConformalLassoRegressor(lam=0.3)
+        base_model = ConformalLassoRegressor(lam=0.3, rnd_state=0)
         wrapper = MondrianConformalRegressor(
             base_model=base_model,
             category_fn=lambda x: "all",
@@ -885,7 +894,7 @@ class TestMondrianTinyCategory:
         """category_fn that is neither 'label' nor callable raises TypeError."""
         with pytest.raises(TypeError, match="category_fn must be"):
             MondrianConformalClassifier(
-                base_model=ConformalNearestNeighboursClassifier(k=3),
+                base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
                 category_fn=42,
             )
 
@@ -893,7 +902,7 @@ class TestMondrianTinyCategory:
         """Non-string, non-callable raises TypeError."""
         with pytest.raises(TypeError):
             MondrianConformalClassifier(
-                base_model=ConformalNearestNeighboursClassifier(k=3),
+                base_model=ConformalNearestNeighboursClassifier(k=3, rnd_state=0),
                 category_fn=42,
             )
 
@@ -914,7 +923,7 @@ class TestMondrianPrunedBase:
         d = 3
         X = rng.standard_normal((n_stream, d))
         y = X @ np.array([2.0, -1.0, 0.5]) + rng.normal(0, 0.5, n_stream)
-        base = KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning=pruning, budget=budget)
+        base = KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning=pruning, budget=budget, rnd_state=0)
         wrapper = MondrianConformalRegressor(base_model=base, category_fn=_category_fn)
         for i in range(n_stream):
             wrapper.learn_one(X[i], y[i])
@@ -934,7 +943,7 @@ class TestMondrianPrunedBase:
         n_stream = 60
         X = rng.standard_normal((n_stream, d))
         y = X @ np.array([1.0, -1.0, 0.0]) + rng.normal(0, 0.3, n_stream)
-        base = KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="window", budget=15)
+        base = KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="window", budget=15, rnd_state=0)
         wrapper = MondrianConformalRegressor(base_model=base, category_fn=_category_fn)
         for i in range(n_stream):
             wrapper.learn_one(X[i], y[i])
@@ -950,11 +959,11 @@ class TestMondrianPrunedBase:
         y = X @ np.array([2.0, -1.0, 0.5]) + rng.normal(0, 0.5, n)
 
         wrapper_pruned = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=n),
+            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=n, rnd_state=0),
             category_fn=_category_fn,
         )
         wrapper_plain = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0),
+            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, rnd_state=0),
             category_fn=_category_fn,
         )
         for i in range(n):
@@ -978,7 +987,7 @@ class TestMondrianPrunedBase:
         y_all = X_all @ beta + rng.normal(0, 0.5, n_stream + n_test)
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=25),
+            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=25, rnd_state=0),
             category_fn=_category_fn,
         )
         for i in range(n_stream):
@@ -1000,7 +1009,7 @@ class TestMondrianPrunedBase:
         n_stream, d = 80, 3
         X = rng.standard_normal((n_stream, d))
         y = (X @ np.array([1.0, -1.0, 0.0]) > 0).astype(int)
-        base = ConformalNearestNeighboursClassifier(k=3, pruning="reservoir", budget=30)
+        base = ConformalNearestNeighboursClassifier(k=3, pruning="reservoir", budget=30, rnd_state=0)
         wrapper = MondrianConformalClassifier(base_model=base, category_fn="label")
         for i in range(n_stream):
             wrapper.learn_one(X[i], y[i])
@@ -1022,7 +1031,7 @@ class TestMondrianPrunedBase:
         y = X @ np.array([1.0, -0.5, 0.0]) + rng.normal(0, 0.3, n_stream)
 
         wrapper = MondrianConformalRegressor(
-            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=20),
+            base_model=KernelConformalRidgeRegressor(GaussianKernel(sigma=1.0), a=1.0, pruning="reservoir", budget=20, rnd_state=0),
             category_fn=_category_fn,
         )
         for i in range(n_stream):

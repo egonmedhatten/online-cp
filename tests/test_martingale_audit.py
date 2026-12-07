@@ -1,10 +1,10 @@
-"""Audit regression tests: trajectory faithfulness vs. reference algorithms,
-the false '0.2 floor' claim, and J=1 analytic constants.
+"""Audit regression tests: trajectory faithfulness vs. reference algorithms
+and J=1 analytic constants.
 
 These tests pin the *exact* trajectory a deterministic sequence should
 produce, using independent reference implementations of the published
 algorithms (ALRW2 Algorithms 8.1, 9.4, 9.5; Legendre Jumper preprint
-Algorithms 2, 3), plus analytic checks (J=1 constants, the ``Z`` normalizer,
+Algorithm 2), plus analytic checks (J=1 constants, the ``Z`` normalizer,
 and the epsilon-grid admissibility bounds).
 """
 
@@ -16,7 +16,6 @@ import pytest
 from scipy.special import eval_legendre
 
 from online_cp.martingale import (
-    IndependentTransitionProductLegendreJumper,
     ProductLegendreJumper,
     SimpleJumper,
     SimpleLegendreJumper,
@@ -87,23 +86,6 @@ def ref_SLJ(p_seq, order, J=0.01, E=None):
     return out
 
 
-def ref_PLJ(p_seq, orders, J=0.01, E=None):
-    if E is None:
-        E = STANDARD_GRID
-    states = np.array(list(itertools.product(E, repeat=len(orders))))
-    Z = np.array([compute_normalization_Z(orders, s) for s in states])
-    capital = np.full(len(states), 1.0 / len(states))
-    out = []
-    for p in p_seq:
-        x = 2 * p - 1
-        L = np.array([eval_legendre(k, x) for k in orders])
-        bets = (1 + states * L).prod(axis=1) / Z
-        total = capital.sum()
-        capital = ((1 - J) * capital + (J / len(states)) * total) * bets
-        out.append(capital.sum())
-    return out
-
-
 class TestTrajectoryFaithfulness:
     def test_simple_jumper_matches_algorithm_8_1(self):
         seq = deterministic_seq_7bit(1)
@@ -122,36 +104,6 @@ class TestTrajectoryFaithfulness:
         vals = _run(SimpleLegendreJumper(order=2, J=0.01, store_p_values=False), seq)
         ref = ref_SLJ(seq, order=2, J=0.01)
         assert np.allclose(vals, ref, rtol=1e-12, atol=1e-12)
-
-    def test_product_legendre_jumper_matches_algorithm_3(self):
-        seq = deterministic_seq_7bit(1)
-        vals = _run(ProductLegendreJumper(orders=[1, 2, 3], J=0.01, store_p_values=False), seq)
-        ref = ref_PLJ(seq, orders=[1, 2, 3], J=0.01)
-        assert np.allclose(vals, ref, rtol=1e-12, atol=1e-12)
-
-    def test_itplj_j1_equals_plj_j1(self):
-        seq = deterministic_seq_7bit(1)
-        a = _run(IndependentTransitionProductLegendreJumper(orders=[1, 2], J=1.0, store_p_values=False), seq)
-        b = _run(ProductLegendreJumper(orders=[1, 2], J=1.0, store_p_values=False), seq)
-        assert np.allclose(a, b, rtol=1e-12, atol=1e-12)
-
-
-class TestZeroPointTwoFloorClaim:
-    """The Legendre Jumper preprint's '0.2 floor' claim is false for the
-    normalized PLJ composite: running the per-rate PLJ components over the
-    100-block (12,800-step) 7-bit-reversal sequence yields a composite mean
-    capital of ~0.1973, not 0.2 (the referee's Appendix counterexample)."""
-
-    def test_composite_mean_is_below_zero_two(self):
-        rates = [1e-4, 1e-3, 1e-2, 1e-1, 1.0]
-        seq = np.array(deterministic_seq_7bit(n_blocks=100))
-        comp = []
-        for J in rates:
-            m = ProductLegendreJumper(orders=[1, 2, 3], J=J, store_p_values=False)
-            for p in seq:
-                m.update(float(p))
-            comp.append(m.M)
-        assert np.isclose(np.mean(comp), 0.197326997687, rtol=1e-9)
 
 
 class TestJ1AnalyticConstants:
@@ -195,7 +147,6 @@ class TestEpsilonGridValidation:
     def test_default_grid_accepted(self):
         SimpleLegendreJumper(order=2)  # should not raise
         ProductLegendreJumper(orders=[1, 2, 3])
-        IndependentTransitionProductLegendreJumper(orders=[1, 2, 3])
 
     def test_out_of_range_grid_rejected(self):
         bad = (-1.0, -0.5, 0.0, 0.5, 1.0)  # |eps| == 1 at the endpoints
@@ -203,8 +154,6 @@ class TestEpsilonGridValidation:
             SimpleLegendreJumper(order=2, epsilon_grid=bad)
         with pytest.raises(ValueError, match="admissible range"):
             ProductLegendreJumper(orders=[1, 2, 3], epsilon_grid=bad)
-        with pytest.raises(ValueError, match="admissible range"):
-            IndependentTransitionProductLegendreJumper(orders=[1, 2, 3], epsilon_grid=bad)
 
 
 class TestEpsilonGridValidationOrderDependent:
@@ -370,4 +319,119 @@ class TestSimpleMixtureMartingale:
         m.update(0.001)
         assert m.M > 1.0, (
             f"Simple mixture should grow on a small p-value, got M_1 = {m.M}"
+        )
+
+    def test_first_step_bet_is_vovk_wang_closed_form(self):
+        r"""At $n = 0$ the exposed bet must be the *unconditional* mixture of the
+        power betting functions,
+
+        $$f(p) = \int_0^1 \kappa\,p^{\kappa - 1}\,d\kappa
+               = \frac{1 - p + p \log p}{p\,(-\log p)^2},$$
+
+        the closed form of Vovk & Wang ("E-values: calibration, combination and
+        applications").  This is the $n = 0$ special case of the general bet
+        $b_n(p) = M_{n + 1} / M_n$: with an empty product there is no shared
+        $\kappa$ to couple the factors, so the capital ratio collapses to $f$.
+        For $n \ge 1$ the bet depends on the accumulated
+        $b = -\sum_i \log p_i$ and is *not* $f(p)$ (the integral does not
+        distribute over the product).
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        def f(p):
+            L = -math.log(p)
+            return (1 - p + p * math.log(p)) / (p * L * L)
+
+        # The bet must be exposed *at construction*, without an update() first.
+        m = SimpleMixtureMartingale()
+        assert m.n == 0
+        for p in [1e-4, 1e-3, 0.01, 0.1, 0.3, 0.5, 0.9]:
+            assert np.isclose(float(m.b_n(p)), f(p), rtol=1e-9), (
+                f"b_n({p}) = {float(m.b_n(p))} != f({p}) = {f(p)} at n=0"
+            )
+
+        # M_1 must equal f(p_1) exactly (single observation, b = -log p).
+        for p in [1e-4, 0.01, 0.1, 0.5, 0.9]:
+            m1 = SimpleMixtureMartingale()
+            m1.update(p)
+            assert np.isclose(m1.M, f(p), rtol=1e-9), (
+                f"M_1 = {m1.M} != f({p}) = {f(p)}"
+            )
+
+    def test_first_step_cdf_is_closed_form(self):
+        r"""At $n = 0$ the exposed CDF must be $\int_0^p f = (1 - p) / (-\log p)$.
+
+        Regression guard: ``_compute_logM`` used to short-circuit on ``n == 0``
+        and return $\log M_0 = 0$.  That is right for the genuine $M_0 = 1$
+        case ($b = 0$), but ``B_n`` evaluates $M_0$ at the *shifted* argument
+        $\varnothing + \log p$, where $M_0 = (e^b - 1) / b \ne 1$.  The stale
+        guard made ``B_n`` fall back to the identity $B_n(p) = p$.
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        m = SimpleMixtureMartingale()
+        for p in [0.01, 0.1, 0.3, 0.5, 0.8, 0.95]:
+            expected = (1 - p) / (-math.log(p))
+            assert np.isclose(float(m.B_n(p)), expected, rtol=1e-9), (
+                f"B_n({p}) = {float(m.B_n(p))} != (1-p)/(-log p) = {expected}"
+            )
+        assert m.B_n(0.0) == 0.0
+        assert abs(m.B_n(1.0) - 1.0) < 1e-12
+
+    def test_M0_shifted_argument_formula(self):
+        r"""``_compute_logM(0, L)`` must give $\log((e^b - 1)/b)$, $b = -L$.
+
+        $M_0$ is not the constant $1$ once its argument is shifted: $M_0(b) =
+        \int_0^1 e^{-b\varepsilon}d\varepsilon = (1 - e^{-b})/b$, and the
+        exposed $\exp(b)\,M_0(b_{-\log p}) / M_0(b)$ is what makes $B_n$ exact.
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        m = SimpleMixtureMartingale()
+        # Genuine M_0 (no observations, unshifted) is 1.
+        assert m._compute_logM(0, 0.0) == 0.0
+        for b in [0.5, 2.0, 5.0, 20.0]:
+            got = math.exp(m._compute_logM(0, -b))
+            assert np.isclose(got, (math.exp(b) - 1) / b, rtol=1e-9), (
+                f"M_0(b={b}) = {got} != (e^b - 1)/b = {(math.exp(b) - 1) / b}"
+            )
+
+    def test_mixture_does_not_factorise(self):
+        r"""$\int_0^1 \prod_i f_\kappa(p_i)\,d\kappa \ne \prod_i \int_0^1
+        f_\kappa(p_i)\,d\kappa$ for $n \ge 2$.
+
+        Pins down *why* the Vovk--Wang $f(p)$ is only the $n = 0$ bet: the
+        simple mixture draws a single shared $\kappa$ for the whole sequence,
+        so the factors are coupled and the integral cannot be pulled through
+        the product.  (The factored product $\prod_i f(p_i)$ is a *different*,
+        also-valid martingale whose bet is memoryless.)
+        """
+        import math
+
+        import numpy as np
+
+        from online_cp.martingale import SimpleMixtureMartingale
+
+        def f(p):
+            L = -math.log(p)
+            return (1 - p + p * math.log(p)) / (p * L * L)
+
+        p1, p2 = 0.05, 0.3
+        m = SimpleMixtureMartingale()
+        m.update(p1)
+        m.update(p2)
+        assert not np.isclose(m.M, f(p1) * f(p2), rtol=1e-6), (
+            "simple mixture wrongly factorises into the product of marginals"
         )

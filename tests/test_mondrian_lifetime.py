@@ -304,7 +304,7 @@ def test_adaptive_lifetime_end_to_end_forest(regression_data):
 
 def test_adaptive_rejects_unknown_string():
     with pytest.raises(ValueError, match="adaptive"):
-        ConformalMondrianTreeRegressor(lifetime="unknown")
+        ConformalMondrianTreeRegressor(lifetime="unknown", rnd_state=0)
 
 
 # ===========================================================================
@@ -313,22 +313,22 @@ def test_adaptive_rejects_unknown_string():
 
 def test_invalid_lifetime_raises_clf():
     with pytest.raises(ValueError, match="adaptive"):
-        ConformalMondrianTreeClassifier(lifetime="unknown")
+        ConformalMondrianTreeClassifier(lifetime="unknown", rnd_state=0)
 
 
 def test_invalid_lifetime_raises_reg():
     with pytest.raises(ValueError, match="adaptive"):
-        ConformalMondrianTreeRegressor(lifetime="unknown")
+        ConformalMondrianTreeRegressor(lifetime="unknown", rnd_state=0)
 
 
 def test_invalid_feature_weights_raises_clf():
     with pytest.raises(ValueError, match="variance"):
-        ConformalMondrianTreeClassifier(feature_weights="pca")
+        ConformalMondrianTreeClassifier(feature_weights="pca", rnd_state=0)
 
 
 def test_invalid_feature_weights_raises_reg():
     with pytest.raises(ValueError, match="variance"):
-        ConformalMondrianTreeRegressor(feature_weights="pca")
+        ConformalMondrianTreeRegressor(feature_weights="pca", rnd_state=0)
 
 
 # ===========================================================================

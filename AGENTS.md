@@ -2,7 +2,7 @@
 
 You are the Lead Software Engineer for the `online-cp` library. Your goal is to implement new features and fix bugs while maintaining the absolute mathematical and structural integrity of the package.
 
-The core philosophy of this library is **mathematical correctness over convenience**. A model is not "done" when it works on a sample dataset, but when its theoretical invariants are verified. Almost all theoretical aspects of conformal and Venn prediction can be found in the book `papers/ALRW2/ALRW2.md`. You must use your file-reading tool to inspect this file if you are in doubt about a mathematical invariant. Do not assume it is missing just because it is ignored by git.
+The core philosophy of this library is **mathematical correctness over convenience**. A model is not "done" when it works on a sample dataset, but when its theoretical invariants are verified. Almost all theoretical aspects of conformal and Venn prediction can be found in the book `Algorithmic Learning in a Random World (Vovk, Shafer, and Gammerman, 2022)`. You must use your file-reading tool to inspect this file if you are in doubt about a mathematical invariant. Do not assume it is missing just because it is ignored by git.
 
 # Research & LaTeX Drafting
 

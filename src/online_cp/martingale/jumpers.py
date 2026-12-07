@@ -171,7 +171,11 @@ class SimpleJumper(ConformalTestMartingale):
         self.log_C = 0.0
 
         self.b_epsilon = lambda u, epsilon: 1 + epsilon * (u - 1 / 2)
-        self.B_n_inv = lambda x: x
+
+        # Expose the initial b_n / B_n / B_n_inv.  Without this the n = 0 bet
+        # falls back to the base default b_n == 1, which is only correct for a
+        # grid symmetric about 0 (see _update_exposed_functions).
+        self._update_exposed_functions()
 
     def _step(self, p: float) -> None:
         r"""Advance the Simple Jumper mixture by one p-value.
@@ -228,13 +232,16 @@ class SimpleJumper(ConformalTestMartingale):
         with an effective parameter ``eps_bar`` built from the current wealth
         weights ``w_eps = C_eps / C``. The code takes
 
-            ``eps_bar = (1 - J) * sum_eps eps * w_eps,``
+            ``eps_bar = (1 - J) * sum_eps eps * w_eps + J * mean(E),``
 
         i.e. the wealth-weighted mean of the *non-re-randomised* fraction
-        ``(1 - J)`` of the capital; the re-randomised fraction ``J`` is spread
-        uniformly over the grid and contributes the grid mean, which is zero
-        for the default symmetric grid ``[-1, -0.5, 0, 0.5, 1]`` and is dropped
-        here (the simplification is exact for grids symmetric about 0).
+        ``(1 - J)`` of the capital, plus the re-randomised fraction ``J`` spread
+        uniformly over the grid, which contributes the grid mean ``mean(E)``.
+        The ``J * mean(E)`` term vanishes for the default symmetric grid
+        ``[-1, -0.5, 0, 0.5, 1]`` but is required for correctness on a general
+        (asymmetric) grid: it is exactly the slope the ``_step`` re-randomisation
+        injects, so omitting it makes the exposed ``b_n`` disagree with the
+        realised multiplier.
 
         The protection function is the corresponding CDF in closed form,
 
@@ -247,10 +254,12 @@ class SimpleJumper(ConformalTestMartingale):
         # b_n(u) = sum_eps w_eps * (1 + eps*(u - 0.5))
         #        = 1 + eps_bar * (u - 0.5)
         # where eps_bar is the wealth-weighted mean of the non-re-randomised
-        # (1 - J) fraction; the re-randomised J fraction is spread uniformly
-        # (grid mean zero for the default symmetric grid).
+        # (1 - J) fraction plus the grid mean of the re-randomised J fraction
+        # (the term _step injects via log_J_div_E + log_C).
         weights = {eps: np.exp(self.log_C_epsilon[eps] - self.log_C) for eps in self.E}
-        epsilon_bar = (1 - self.J) * sum(eps * weights[eps] for eps in self.E)
+        epsilon_bar = (1 - self.J) * sum(eps * weights[eps] for eps in self.E) + self.J * (
+            sum(self.E) / self._n_experts
+        )
 
         self.b_n = lambda u: 1 + epsilon_bar * (u - 1 / 2)
         self.B_n = lambda u: (epsilon_bar / 2) * u**2 + (1 - epsilon_bar / 2) * u
@@ -350,9 +359,9 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
     Letting ``b = -sum_i log(p_i) >= 0`` this reduces to
 
         M_n = exp(b) * int_0^1 eps**n * exp(-b * eps) d eps
-            = exp(b) * Gamma(n + 1, b) / b**(n + 1),
+            = exp(b) * gamma(n + 1, b) / b**(n + 1),
 
-    where ``Gamma(n + 1, b)`` is the (upper) incomplete gamma function — the
+    where ``gamma(n + 1, b)`` is the (lower) incomplete gamma function — the
     closed form evaluated by ``_compute_logM``.
 
     The simple mixture is a **true martingale** with initial value ``M_0 = 1``:
@@ -391,17 +400,18 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         super().__init__(**kwargs)
         self._n = 0
         self.sum_log_p = 0.0
+        self._update_exposed_functions()
 
     def _compute_logM(self, n, sum_log_p):
         """Compute the log-martingale value from the sufficient statistics.
 
         Evaluates ``log`` of
 
-            ``M_n = exp(b) * Gamma(n + 1, b) / b**(n + 1)``,
+            ``M_n = exp(b) * gamma(n + 1, b) / b**(n + 1)``,
 
-        where ``b = -sum_log_p >= 0`` and ``Gamma`` is the (upper) incomplete
-        gamma function, via the regularized incomplete gamma
-        ``gammainc(n + 1, b)`` and ``gammaln(n + 1)``.
+        where ``b = -sum_log_p >= 0`` and ``gamma`` is the (lower) incomplete
+        gamma function, obtained from ``scipy``'s regularized lower incomplete
+        gamma via ``gammaln(n + 1) + log(gammainc(n + 1, b))``.
 
         Parameters
         ----------
@@ -413,10 +423,11 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         Returns
         -------
         float
-            ``log(M_n)``.  Returns ``0.0`` when ``n == 0`` (``M_0 = 1``).
+            ``log(M_n)``.  Returns ``0.0`` when ``n == 0`` and
+            ``sum_log_p == 0`` (``M_0 = 1``).  The general formula also covers
+            ``n == 0`` with a *shifted* ``sum_log_p`` (as used by the exposed
+            CDF ``B_n``), where ``M_0 = (exp(b) - 1) / b``.
         """
-        if n == 0:
-            return 0.0
         L = sum_log_p
         if np.isclose(L, 0):
             return -np.log(n + 1)
@@ -451,7 +462,12 @@ class SimpleMixtureMartingale(ConformalTestMartingale):
         current_logM = self.logM
 
         def b_n(p, _n=n, _slp=slp, _logM=current_logM):
-            p_c = np.clip(p, 1e-12, 1.0)
+            # Clip at 1e-300 to match B_n: the density's heavy 1/(p log^2 p)
+            # tail means int_0^eps b_n = B_n(eps) is NOT negligible, so a
+            # coarser clip here than in B_n silently discards mass and makes
+            # int_0^1 b_n < 1.  1e-300 keeps log(p) finite without overflowing
+            # _compute_logM (the smallest double 5e-324 overflows it to inf).
+            p_c = np.clip(p, 1e-300, 1.0)
             next_logM = self._compute_logM(_n + 1, _slp + np.log(p_c))
             return np.exp(next_logM - _logM)
 

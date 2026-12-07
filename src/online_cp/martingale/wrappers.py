@@ -405,15 +405,31 @@ class MixtureMartingale(ConformalTestMartingale):
         self.logM = logsumexp(self._log_weights + log_Ms) - np.log(self.weights.sum())
 
     def _update_exposed_functions(self):
-        """Set b_n and B_n as the weighted sum of component functions."""
-        weights = self.weights.copy()
+        """Set b_n and B_n as the *capital-weighted* mixture of component functions.
+
+        The mixture is ``M_n = sum_k w_k M_k``, so its next-step multiplier is
+
+            ``M_n / M_{n-1} = sum_k (w_k M_k / sum_j w_j M_j) * b_k(p)``,
+
+        i.e. the mixture of the component betting functions weighted by the
+        *current capitals* ``c_k = w_k M_k / sum_j w_j M_j`` (the wealth weights
+        before the next step), not the fixed convex weights ``w_k``.  The
+        ``c_k`` sum to 1, so ``b_n`` is still a valid density.  Using the fixed
+        ``w_k`` (as an earlier version did) is a valid density too but does not
+        reproduce the realised multiplier once the components' capitals diverge.
+        At ``n = 0`` every ``M_k = 1`` so ``c_k = w_k`` and the two agree.
+        """
+        log_Ms = np.array([m.logM for m in self.martingales])
+        log_capital = logsumexp(self._log_weights + log_Ms)
+        capital_weights = np.exp(self._log_weights + log_Ms - log_capital)
+
         b_ns = [m.b_n for m in self.martingales]
         B_ns = [m.B_n for m in self.martingales]
 
-        def _b_n(u, _w=weights, _bs=b_ns):
+        def _b_n(u, _w=capital_weights, _bs=b_ns):
             return float(sum(w * b(u) for w, b in zip(_w, _bs)))
 
-        def _B_n(u, _w=weights, _Bs=B_ns):
+        def _B_n(u, _w=capital_weights, _Bs=B_ns):
             if u <= 0.0:
                 return 0.0
             if u >= 1.0:

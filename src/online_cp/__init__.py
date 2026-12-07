@@ -63,6 +63,9 @@ from online_cp._serialization import (
     register_callable as register_callable,
 )
 from online_cp.classifiers import (
+    ConformalLogisticRegression as ConformalLogisticRegression,
+)
+from online_cp.classifiers import (
     ConformalMondrianForestClassifier as ConformalMondrianForestClassifier,
 )
 from online_cp.classifiers import (
@@ -184,9 +187,6 @@ from online_cp.martingale import (
 )
 from online_cp.martingale import (
     GaussianKDE as GaussianKDE,
-)
-from online_cp.martingale import (
-    IndependentTransitionProductLegendreJumper as IndependentTransitionProductLegendreJumper,
 )
 from online_cp.martingale import (
     OptimisticFTRLBarrierLegendreMartingale as OptimisticFTRLBarrierLegendreMartingale,

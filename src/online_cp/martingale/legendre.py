@@ -2,8 +2,9 @@
 
 Promoted from development for release v0.3.0.
 
-This module implements Algorithm 2 (Simple Legendre Jumper) and
-Algorithm 3 (Product Legendre Jumper) as described in:
+This module implements Algorithm 2 (Simple Legendre Jumper) and the
+independent-transition Product Legendre Jumper (the exact generative
+baseline for the Variational Legendre Jumper, Algorithm 4) as described in:
 
     "Legendre Jumper Martingale" by Johan Hallberg Szabadváry (2026).
 
@@ -576,13 +577,43 @@ class SimpleLegendreJumper(ConformalTestMartingale):
             self.B_n_inv = _B_n_inv
 
 
+# ---------------------------------------------------------------------------
+# Product Legendre Jumper (independent-transition)
+# ---------------------------------------------------------------------------
+
+
 class ProductLegendreJumper(ConformalTestMartingale):
-    """Product Legendre Jumper betting martingale (Algorithm 3).
+    """Product Legendre Jumper betting martingale.
 
-    Maintains a single Markov chain over the full Cartesian product state
-    space E = E_1 x E_2 x ... x E_K, with betting function:
+    Maintains a joint state over the full Cartesian product state space
+    ``E = E_1 x ... x E_K`` (size ``g^{|K|}``) with **independent** per-degree
+    Markov transitions. The joint transition prior is the product of the
+    independent marginal transitions::
 
-        f_eps^K(p) = prod_k (1 + eps_k * P_k(p)) / Z(eps)
+        C_joint(eps) <- C_total * prod_{k in K} ((1 - J) q_{k, n-1}(eps_k)
+                                                  + J / |E_k|)
+
+    where ``q_{k, n-1}(eps_k)`` is the marginal belief in state ``eps_k`` for
+    degree ``k`` (obtained by marginalizing the joint over all other
+    coordinates). After the transition, the martingale bets with the *exact*
+    joint betting function ``prod_k (1 + eps_k P_k(p)) / Z(eps)`` — including
+    the exact state-dependent normalizer ``Z(eps)``.
+
+    Because every individual state's bet integrates to exactly ``Z(eps) /
+    Z(eps) = 1`` under the null, the PLJ is a strictly pointwise-valid test
+    martingale: it is a convex combination of perfectly valid state
+    martingales. Its only limitation is computational: the joint state space
+    scales as ``O(g^{|K|})`` (the "jumping tax"), which is why the
+    :class:`VariationalLegendreJumper` approximates it with a mean-field
+    factorization.
+
+    The transition is *not* a single Markov chain over the joint grid: each
+    degree's marginal is transitioned independently, so the joint prior is a
+    product of marginals. Each degree's budget ``J * C_k`` is distributed only
+    over its own ``g`` states. The VLJ is a further mean-field approximation
+    of the PLJ: the VLJ's independent-transition prior is the tensor product
+    of the PLJ's per-degree marginals, and the VLJ's bet is a plug-in at the
+    consensus.
 
     Parameters
     ----------
@@ -592,6 +623,8 @@ class ProductLegendreJumper(ConformalTestMartingale):
         Jump rate in (0, 1].
     epsilon_grid : tuple of float
         Per-order state space E_k. Default is the paper's 5-point grid.
+    store_p_values : bool
+        Whether to record the p-values.
 
     Examples
     --------
@@ -622,206 +655,10 @@ class ProductLegendreJumper(ConformalTestMartingale):
         self.K = len(self.orders)
         self.J = J
         self.epsilon_grid = tuple(epsilon_grid)
-        _validate_epsilon_grid(self.orders, self.epsilon_grid)
-
-        # Build full Cartesian product state space
-        self.states = list(itertools.product(self.epsilon_grid, repeat=self.K))
-        self.N = len(self.states)
-        self._states_array = np.array(self.states)  # shape (N, K) for vectorized _eval_bets
-
-        if self.N > 500:
-            import warnings as _w
-
-            _w.warn(
-                f"Product state space has {self.N} experts "
-                f"(orders={self.orders}, grid size={len(self.epsilon_grid)}). "
-                f"Consider using fewer orders or a coarser grid.",
-                stacklevel=2,
-            )
-
-        # Pre-compute Z(eps) for every state (done once at init)
-        self._log_Z = np.zeros(self.N)
-        for i, eps_vec in enumerate(self.states):
-            Z = compute_normalization_Z(self.orders, eps_vec)
-            self._log_Z[i] = np.log(Z)
-
-        # Log-space state: uniform prior over all experts
-        self._log_C = np.full(self.N, -np.log(self.N))
-        self._log_total = 0.0
-
-    def _eval_bets(self, p):
-        """Evaluate f_eps^K(p) for all states. Returns array of shape (N,)."""
-        # Compute P_k(p) for each order once
-        Pk_vals = np.array([eval_legendre(k, 2.0 * p - 1.0) for k in self.orders])
-
-        # Vectorized: (N, K) * (K,) -> (N, K), then sum over K axis
-        return np.log1p(self._states_array * Pk_vals).sum(axis=1) - self._log_Z
-
-    def _step(self, p: float) -> None:
-        r"""Advance the product Legendre jumper by one p-value.
-
-        Bets with a *product* of shifted-Legendre densities over several orders,
-        after the jump-mixing step over the $\epsilon$ grid
-        ([LegendreJumper, preprint]).
-
-        Parameters
-        ----------
-        p : float
-            New p-value in $[0, 1]$.
-        """
-        # --- Step 1: Jump ---
-        # C_eps <- (1-J) * C_eps + (J / |E|) * C
-        if self.J == 1.0:
-            log_1_minus_J = -np.inf
-        else:
-            log_1_minus_J = np.log(1.0 - self.J)
-        log_J_div_N = np.log(self.J / self.N)
-
-        term1 = log_1_minus_J + self._log_C
-        term2 = log_J_div_N + self._log_total
-        self._log_C = np.logaddexp(term1, term2)
-
-        # --- Step 2: Bet ---
-        # C_eps <- C_eps * f_eps^K(p)
-        log_bets = self._eval_bets(p)
-        self._log_C += log_bets
-
-        # --- Step 3: Accumulate ---
-        self._log_total = logsumexp(self._log_C)
-        self.logM = self._log_total
-
-    def _update_exposed_functions(self):
-        """Set b_n and B_n as the wealth-weighted mixture of expert betting functions."""
-        # Post-jump weights for next step
-        if self.J == 1.0:
-            log_1_minus_J = -np.inf
-        else:
-            log_1_minus_J = np.log(1.0 - self.J)
-        log_J_div_N = np.log(self.J / self.N)
-
-        term1 = log_1_minus_J + self._log_C
-        term2 = log_J_div_N + self._log_total
-        log_weights_next = np.logaddexp(term1, term2)
-        log_sum = logsumexp(log_weights_next)
-        weights = np.exp(log_weights_next - log_sum)
-
-        # Capture state for closures
-        orders = self.orders
-        states = self.states
-        log_Z = self._log_Z
-
-        def _b_n(u, _w=weights, _orders=orders, _states=states, _log_Z=log_Z):
-            Pk_vals = [eval_legendre(k, 2.0 * u - 1.0) for k in _orders]
-            total = 0.0
-            for i, eps_vec in enumerate(_states):
-                prod = 1.0
-                for j, eps in enumerate(eps_vec):
-                    prod *= 1.0 + eps * Pk_vals[j]
-                total += _w[i] * prod / np.exp(_log_Z[i])
-            return total
-
-        def _B_n(u, _b_n_func=None):
-            if u <= 0:
-                return 0.0
-            if u >= 1:
-                return 1.0
-            # Numerical integration (the mixture doesn't simplify to a closed-form CDF)
-            from scipy.integrate import quad
-
-            val, _ = quad(_b_n, 1e-12, u, limit=50)
-            return val
-
-        self.b_n = _b_n
-        self.B_n = _B_n
-
-
-# ---------------------------------------------------------------------------
-# Independent-Transition Product Legendre Jumper (ITPLJ)
-# ---------------------------------------------------------------------------
-
-
-class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
-    """Independent-Transition Product Legendre Jumper (ITPLJ).
-
-    The exact generative baseline for the :class:`VariationalLegendreJumper`.
-    It keeps the full joint state space ``E = E_1 x ... x E_K`` (size
-    ``g^{|K|}``) exactly like the :class:`ProductLegendreJumper`, but replaces
-    the PLJ's *global* Markov transition with **independent** per-degree
-    transitions. The joint transition prior is the product of the independent
-    marginal transitions::
-
-        C_joint(eps) <- C_total * prod_{k in K} ((1 - J) q_{k, n-1}(eps_k)
-                                                  + J / |E_k|)
-
-    where ``q_{k, n-1}(eps_k)`` is the marginal belief in state ``eps_k`` for
-    degree ``k`` (obtained by marginalizing the joint over all other
-    coordinates). After the transition, the martingale bets with the *exact*
-    joint betting function ``prod_k (1 + eps_k P_k(p)) / Z(eps)`` — including
-    the exact state-dependent normalizer ``Z(eps)`` — exactly as the PLJ does.
-
-    Because every individual state's bet integrates to exactly ``Z(eps) /
-    Z(eps) = 1`` under the null, the ITPLJ is a strictly pointwise-valid test
-    martingale: it is a convex combination of perfectly valid state
-    martingales. Its only limitation is computational: the joint state space
-    scales as ``O(g^{|K|})`` (the "jumping tax"), which is why the VLJ
-    approximates it with a mean-field factorization.
-
-    Unlike the PLJ, the ITPLJ's transition is *not* a single Markov chain over
-    the joint grid: each degree's marginal is transitioned independently, so
-    the joint prior is a product of marginals. The PLJ's global transition
-    redistributes the full jump budget uniformly over all ``g^{|K|}`` joint
-    states, whereas the ITPLJ's product transition distributes each degree's
-    budget ``J * C_k`` only over its own ``g`` states. The two are therefore
-    distinct algorithms for any ``J < 1`` and any ``|K| >= 2`` (they coincide
-    only in the trivial ``J = 1`` full-re-randomization limit). The VLJ is a
-    further mean-field approximation of the *ITPLJ*: the VLJ's
-    independent-transition prior is the tensor product of the ITPLJ's
-    per-degree marginals, and the VLJ's bet is a plug-in at the consensus.
-
-    Parameters
-    ----------
-    orders : list of int
-        Set K of Legendre polynomial degrees (each >= 1).
-    J : float
-        Jump rate in (0, 1].
-    epsilon_grid : tuple of float
-        Per-order state space E_k. Default is the paper's 5-point grid.
-    store_p_values : bool
-        Whether to record the p-values.
-
-    Examples
-    --------
-    >>> itplj = IndependentTransitionProductLegendreJumper(orders=[1, 2], J=0.01)
-    >>> for _ in range(10):
-    ...     itplj.update(0.01)
-    >>> bool(itplj.M > 1.0)
-    True
-    """
-
-    def __init__(
-        self,
-        orders: list[int] | None = None,
-        J: float = 0.01,
-        epsilon_grid: tuple[float, ...] = STANDARD_GRID,
-        store_p_values: bool = True,
-    ) -> None:
-        super().__init__(store_p_values)
-        if orders is None:
-            orders = [1, 2, 3]
-        if not orders:
-            raise ValueError("At least one order is required.")
-        if any(k < 1 for k in orders):
-            raise ValueError("All orders must be >= 1.")
-        if not (0 < J <= 1):
-            raise ValueError("J must be in (0, 1]")
-        self.orders = list(orders)
-        self.K = len(self.orders)
-        self.J = J
-        self.epsilon_grid = tuple(epsilon_grid)
         self.g = len(self.epsilon_grid)
         _validate_epsilon_grid(self.orders, self.epsilon_grid)
 
-        # Full Cartesian product state space (identical to the PLJ)
+        # Full Cartesian product state space
         self.states = list(itertools.product(self.epsilon_grid, repeat=self.K))
         self.N = len(self.states)
         self._states_array = np.array(self.states)  # shape (N, K)
@@ -830,7 +667,7 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
             import warnings as _w
 
             _w.warn(
-                f"Independent-Transition Product state space has {self.N} "
+                f"Product state space has {self.N} "
                 f"experts (orders={self.orders}, grid size={len(self.epsilon_grid)}). "
                 f"Consider fewer orders or a coarser grid, or use the "
                 f"VariationalLegendreJumper which scales as O(|K| * g * 2^|K|).",
@@ -854,21 +691,52 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
             self._log_1_minus_J = np.log(1.0 - self.J)
         self._log_J_div_g = np.log(self.J / self.g)
 
+        # Cached grid coordinates of every state along every degree:
+        # ``_coords[k, i]`` is the index ``v`` with ``states[i][k] == grid[v]``.
+        # Constant over the life of the object; the transition used to re-run
+        # ``searchsorted`` for every degree on every step.
+        self._coords = np.stack(
+            [
+                np.searchsorted(self.epsilon_grid, self._states_array[:, k])
+                for k in range(self.K)
+            ],
+            axis=0,
+        )  # shape (K, N)
+
+        # Cached gather rows for the marginalizations: row ``k * g + v`` of
+        # ``_marg_rows`` lists the joint-state indices whose k-th coordinate
+        # equals ``grid[v]``, in increasing index order — exactly the order the
+        # boolean mask ``_states_array[:, k] == grid[v]`` selects. Caching it
+        # lets ``_marginal_beliefs`` run one batched ``logsumexp`` instead of
+        # ``K * g`` masked reductions; preserving the per-row order keeps the
+        # pairwise summation tree (and hence the floating-point result)
+        # identical to the masked loop.
+        self._marg_rows = np.empty(
+            (self.K * self.g, self.g ** (self.K - 1)), dtype=np.intp
+        )
+        _r = 0
+        for _k in range(self.K):
+            for _v in range(self.g):
+                self._marg_rows[_r] = np.flatnonzero(
+                    self._states_array[:, _k] == self.epsilon_grid[_v]
+                )
+                _r += 1
+
     def _marginal_beliefs(self):
         """Compute log marginal belief for each degree k and grid value v.
 
         Returns an array of shape ``(K, g)`` where entry ``[k, v]`` is
         ``log sum_{eps : eps_k = v} C(eps)`` — the log of the total joint mass
         whose k-th coordinate equals grid value ``v``.
+
+        The ``K * g`` marginal sets are gathered into one contiguous matrix
+        (rows pre-computed in ``__init__``, each in the same order the boolean
+        mask would select) and reduced by a single batched ``logsumexp``. This
+        is bit-identical to summing each masked slice separately: the per-row
+        summand order is unchanged, so the summation tree is too.
         """
-        out = np.full((self.K, self.g), -np.inf)
-        for k in range(self.K):
-            for v in range(self.g):
-                mask = self._states_array[:, k] == self.epsilon_grid[v]
-                rows = self._log_C[mask]
-                if rows.size:
-                    out[k, v] = logsumexp(rows)
-        return out
+        rows = self._log_C[self._marg_rows]  # shape (K * g, g ** (K - 1))
+        return logsumexp(rows, axis=1).reshape(self.K, self.g)
 
     def _independent_transition(self, log_marg):
         """Apply the independent per-degree transition to the joint state.
@@ -892,18 +760,17 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
             term1 = self._log_1_minus_J + log_marg[k]  # (g,)
             term2 = self._log_J_div_g * np.ones(self.g)  # (g,)
             log_trans_k = np.logaddexp(term1, term2)  # (g,)
-            coords_k = np.searchsorted(self.epsilon_grid, self._states_array[:, k])
-            log_C_next += log_trans_k[coords_k]
+            log_C_next += log_trans_k[self._coords[k]]
 
         # Fold in the global constant so C <- C_total * prod_k[...]
         return log_C_next + self._log_total
 
     def _step(self, p: float) -> None:
-        r"""Advance the ITPLJ by one p-value.
+        r"""Advance the product Legendre jumper by one p-value.
 
         Applies the independent per-degree transition prior over the full joint
         grid, then bets with the exact joint betting function
-        ``prod_k (1 + eps_k P_k(p)) / Z(eps)`` (the same bet as the PLJ).
+        ``prod_k (1 + eps_k P_k(p)) / Z(eps)``.
 
         Parameters
         ----------
@@ -914,7 +781,7 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
         log_marg = self._marginal_beliefs()  # shape (K, g)
         self._log_C = self._independent_transition(log_marg)
 
-        # --- Step 2: Exact joint bet (identical to the PLJ) ---
+        # --- Step 2: Exact joint bet ---
         Pk_vals = np.array([eval_legendre(k, 2.0 * p - 1.0) for k in self.orders])
         log_bets = (
             np.log1p(self._states_array * Pk_vals).sum(axis=1) - self._log_Z
@@ -970,9 +837,9 @@ class IndependentTransitionProductLegendreJumper(ConformalTestMartingale):
 class VariationalLegendreJumper(ConformalTestMartingale):
     r"""Variational Legendre Jumper betting martingale (Algorithm 4).
 
-    The rigorous mean-field approximation of the :class:`
-    IndependentTransitionProductLegendreJumper` (ITPLJ) from Section 5.1 of
-    the paper. Each polynomial degree ``k`` undergoes an *independent* Markov
+    The rigorous mean-field approximation of the :class:`ProductLegendreJumper`
+    from Section 5.1 of the paper. Each polynomial degree ``k`` undergoes an
+    *independent* Markov
     transition with rate ``J``, yielding a strictly factorized prior
     ``q_{n|n-1}(eps) = prod_k q_tilde_k(eps_k)``. The joint posterior does not
     factorize because the normalizer ``Z(eps)`` couples the parameters, so the
@@ -1517,3 +1384,31 @@ class CompositeLegendreJumper(ConformalTestMartingale):
 
         log_Ms = np.array([m.logM for m in self._jumpers])
         self.logM = logsumexp(log_Ms) - self._log_n
+
+    def _update_exposed_functions(self):
+        """Set the capital-weighted betting/protection functions.
+
+        The composite is the equal-weight mean ``M_n = (1/K) sum_k M_k``, so its
+        next-step multiplier is
+
+            ``M_n / M_{n-1} = sum_k (M_k / sum_j M_j) * (M_k / M_k^{prev})``
+                            ``= sum_k w_k * b_k(p)``,
+
+        i.e. the *capital-weighted* mixture of the component betting functions,
+        with weights ``w_k = M_k / sum_j M_j`` (the current capitals, which are
+        the wealth weights *before* the next step).  This mirrors
+        :meth:`CompositeJumper._update_exposed_functions`; without it the class
+        inherits the base no-op and exposes the uniform ``b_n == 1`` / identity
+        ``B_n``, which is not the realised multiplier.  (At ``n = 0`` every
+        component bet is ``1``, so the default already agrees and no explicit
+        ``__init__`` exposure is needed.)
+        """
+        log_M_values = [m.logM for m in self._jumpers]
+        log_sum_M = self.logM + self._log_n
+        weights = np.exp(np.array(log_M_values) - log_sum_M)
+
+        current_b_ns = [m.b_n for m in self._jumpers]
+        current_B_ns = [m.B_n for m in self._jumpers]
+
+        self.b_n = lambda u: float(np.dot(weights, [f(u) for f in current_b_ns]))
+        self.B_n = lambda u: float(np.dot(weights, [F(u) for F in current_B_ns]))

@@ -305,6 +305,23 @@ class TestSimpleMixtureMartingale:
         # Should not explode under null
         assert np.mean(final_logMs) < 5.0
 
+    def test_b_n_integrates_to_one(self):
+        """int_0^1 b_n dp == 1 (regression: b_n clip must match B_n clip).
+
+        The density has a heavy 1/(p log^2 p) tail, so int_0^eps b_n = B_n(eps)
+        is not negligible.  b_n used to clip p at 1e-12 while B_n clipped at
+        1e-300, silently discarding B_n(1e-12) ~= 0.036 of the mass and giving
+        int b_n ~= 0.964.  The clips are now aligned at 1e-300.
+        """
+        from scipy.integrate import quad
+
+        m = SimpleMixtureMartingale()
+        for p in [0.3, 0.1, 0.7]:
+            m.update(p)
+        # p = exp(-u) substitution handles the singularity at p = 0.
+        val, _ = quad(lambda u: float(m.b_n(np.exp(-u))) * np.exp(-u), 0, np.inf, limit=200)
+        assert val == pytest.approx(1.0, abs=0.02)
+
 
 # ─── Betting Strategies ───────────────────────────────────────────────────────
 
@@ -493,6 +510,25 @@ class TestSleeperStayer:
         for x in xs:
             assert m.b_n(x) >= -1e-10
 
+    def test_exposed_bet_faithful_includes_sleeping_reserve(self):
+        """b_n must reproduce M_n / M_{n-1}, counting the sleeping reserve.
+
+        Regression for the 2026-11 audit finding: the exposed bet normalised
+        over the ACTIVE experts only and dropped the sleeping reserve, which
+        preserves capital and so bets the constant 1.  The correct bet is the
+        capital-weighted average over *all* capital, ``w_sleep + sum_k w_k
+        bet_k(p)`` with weights ``S / M_{n-1}``.  For small ``R`` the reserve
+        holds most of the capital, so the omission was a large error.
+        """
+        m = SleeperStayer(R=0.01, G=5)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98, 0.25]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
+
 
 # ─── SleeperDrifter ──────────────────────────────────────────────────────────
 
@@ -527,6 +563,28 @@ class TestSleeperDrifter:
         # After 5th step, first batch wakes up
         m.update(rng.uniform())
         assert len(m._experts) > 0
+
+    def test_exposed_bet_faithful_includes_sleeping_reserve(self):
+        """b_n must reproduce M_n / M_{n-1}, counting the sleeping reserve.
+
+        Regression for the 2026-11 audit finding: the exposed bet normalised
+        over the ACTIVE experts only and dropped the sleeping reserve, which
+        preserves capital and so bets the constant 1.  The correct bet is the
+        capital-weighted average over *all* capital, ``w_sleep + sum_k w_k
+        bet_k(p)`` with weights ``S / M_{n-1}`` and the drifted thresholds used
+        at step ``n + 1``.  Before the first batch wakes (``n < M``) all capital
+        is asleep and the bet must be exactly 1.
+        """
+        m = SleeperDrifter(R=0.05, G=5, M=3)
+        # Before any expert wakes, the bet is the trivial one.
+        assert m.b_n(0.3) == pytest.approx(1.0)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98, 0.25, 0.4, 0.6, 0.15, 0.85]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
 
 
 # ─── CUSUMWrapper ─────────────────────────────────────────────────────────────
@@ -679,6 +737,26 @@ class TestSimpleJumperConfigurable:
         for p in skewed_p_values[:100]:
             m.update(p)
         assert m.logM > 0
+
+    def test_exposed_bet_faithful_on_asymmetric_grid(self):
+        """The exposed b_n must reproduce the realised multiplier on any grid.
+
+        Regression for the 2026-11 audit finding: the effective slope dropped the
+        re-randomised fraction's grid mean ``J * mean(E)``, and ``__init__`` never
+        exposed the n = 0 bet.  Both are masked by the default grid (symmetric
+        about 0) but break faithfulness on an asymmetric grid.
+        """
+        m = SimpleJumper(J=0.1, E=[0.0, 0.25, 0.5, 0.75, 1.0])
+        # n = 0 bet is exposed (not the base default b_n == 1).  At n = 0 the
+        # wealth weights are uniform, so eps_bar = mean(E) and b_n(0.3) = 0.9.
+        assert m.b_n(0.3) == pytest.approx(1 - np.mean(m.E) * 0.2, rel=1e-9)
+        prev = m.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98]:
+            bet = m.b_n
+            m.update(p)
+            realised = np.exp(m.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = m.logM
 
 
 class TestShiryaevRobertsRecursive:
@@ -967,3 +1045,23 @@ class TestMixtureMartingale:
             mix.update(p)
         # Should equal m1 exactly
         assert np.isclose(mix.M, m1.M, rtol=1e-10)
+
+    def test_exposed_bet_faithful_with_divergent_capitals(self):
+        """b_n must reproduce M_n / M_{n-1} once component capitals diverge.
+
+        Regression for the 2026-11 audit finding: the exposed bet used the fixed
+        convex weights ``sum_k w_k b_k`` instead of the capital-weighted mixture
+        ``sum_k (w_k M_k / sum_j w_j M_j) b_k``.  The two agree at n = 0 (all
+        M_k = 1) and for identical components, so only strongly divergent
+        components (here J = 0.001 vs J = 1.0) expose the difference.
+        """
+        m1 = SimpleJumper(J=0.001)
+        m2 = SimpleJumper(J=1.0)
+        mix = MixtureMartingale([m1, m2], weights=[0.5, 0.5])
+        prev = mix.logM
+        for p in [0.3, 0.42, 0.7, 0.11, 0.55, 0.02, 0.98]:
+            bet = mix.b_n
+            mix.update(p)
+            realised = np.exp(mix.logM - prev)
+            assert realised == pytest.approx(float(bet(p)), rel=1e-9)
+            prev = mix.logM

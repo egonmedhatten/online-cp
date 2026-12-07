@@ -53,7 +53,7 @@ class TestConformalLassoRegressor:
 
     def test_learn_initial_training_set(self, sparse_data):
         X, y, _ = sparse_data
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         assert cp.X.shape == (30, 10)
         assert cp.y.shape == (30,)
@@ -61,7 +61,7 @@ class TestConformalLassoRegressor:
 
     def test_predict_returns_interval(self, sparse_data):
         X, y, _ = sparse_data
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         interval = cp.predict(X[30])
         assert hasattr(interval, "lower")
@@ -70,7 +70,7 @@ class TestConformalLassoRegressor:
 
     def test_learn_one_updates_state(self, sparse_data):
         X, y, _ = sparse_data
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         n_before = cp.X.shape[0]
         cp.learn_one(X[30], y[30])
@@ -79,7 +79,7 @@ class TestConformalLassoRegressor:
 
     def test_predict_with_return_update(self, sparse_data):
         X, y, _ = sparse_data
-        cp = ConformalLassoRegressor(lam=0.5)
+        cp = ConformalLassoRegressor(lam=0.5, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         result = cp.predict(X[30], return_update=True)
         assert isinstance(result, tuple)
@@ -193,7 +193,7 @@ class TestConformalLassoRegressor:
         rng = np.random.default_rng(99)
         X = rng.normal(size=(5, 3))
         y = rng.normal(size=5)
-        cp = ConformalLassoRegressor(lam=0.1)
+        cp = ConformalLassoRegressor(lam=0.1, rnd_state=0)
         cp.learn_initial_training_set(X[:3], y[:3])
         interval = cp.predict(X[3])
         assert hasattr(interval, "lower")
@@ -353,7 +353,7 @@ class TestElasticNet:
     def test_predict_with_rho(self, correlated_data):
         """Prediction should work with rho > 0."""
         X, y, _ = correlated_data
-        cp = ConformalLassoRegressor(lam=0.5, rho=1.0)
+        cp = ConformalLassoRegressor(lam=0.5, rho=1.0, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         interval = cp.predict(X[30])
         assert hasattr(interval, "lower")
@@ -371,7 +371,7 @@ class TestElasticNet:
     def test_learn_one_with_rho(self, correlated_data):
         """learn_one should work with rho > 0."""
         X, y, _ = correlated_data
-        cp = ConformalLassoRegressor(lam=0.5, rho=2.0)
+        cp = ConformalLassoRegressor(lam=0.5, rho=2.0, rnd_state=0)
         cp.learn_initial_training_set(X[:30], y[:30])
         cp.learn_one(X[30], y[30])
         assert cp.X.shape[0] == 31

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`ConformalLogisticRegression`** — a conformal classifier whose nonconformity
+  measure comes from the *exactly converged* MLE of L2-regularized logistic
+  regression (binary) or full-$K$ softmax regression (multiclass), solved by
+  damped Newton–IRLS to $\|\nabla L\|_\infty \le 10^{-11}$ so the answer is
+  independent of the initialization. Supports an L2 strength `a` (sklearn parity
+  $a = 1/(2C)$), an unpenalized `fit_intercept`, `margin` / `probability`
+  nonconformity, automatic primal/dual (representer) switching, a warm-start
+  candidate cache that makes the predict→learn streaming loop cost zero extra
+  solves, and an optional Numba backend (`use_numba`) with a pure-NumPy fallback.
+  See `docs/api/classifiers.md`.
+
 ### Removed
 - **BREAKING: dropped Python 3.9 support; `requires-python` is now `>=3.10`.**
   Two independent reasons made 3.9 untenable:
@@ -22,6 +34,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      collection). It declares no `Requires-Python`, so pip happily installs it
      there. 3.9 was already not a genuinely testable target.
   The CI matrix now covers 3.10/3.11/3.12.
+- **BREAKING: `ProductLegendreJumper` (Algorithm 3, global Markov transition)
+  removed.** The class that maintained a single Markov chain over the full
+  Cartesian product state space with a *global* transition is removed.
+- **BREAKING: `IndependentTransitionProductLegendreJumper` renamed to
+  `ProductLegendreJumper`.** The independent-transition product Legendre
+  jumper (per-degree Markov transitions, exact joint betting function) is now
+  the public `ProductLegendreJumper`. Code that imported
+  `IndependentTransitionProductLegendreJumper` must update to
+  `ProductLegendreJumper`. Code that imported the old `ProductLegendreJumper`
+  (global transition) has no direct replacement — the closest analogue is the
+  new `ProductLegendreJumper` (independent transitions), which differs for
+  `J < 1` and `|K| >= 2`.
 
 ### Performance
 - **`VariationalLegendreJumper` per-step constant factor reduced ~5–6×.** The
@@ -48,6 +72,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adds `TestVariationalLegendreJumperFastPath` pinning the fast path to the frozen
   `_Z_for_own_eps` reference and the original 64-sweep scipy solver.
 
+- **`IndependentTransitionProductLegendreJumper` per-step constant factor reduced
+  ~2–6×** (larger gains at smaller `|K|`). The dominant ITPLJ cost was not the
+  state-space size but the *number of `logsumexp` calls*: `_marginal_beliefs`
+  ran one boolean-masked reduction per `(degree, grid value)` pair, i.e. `K * g`
+  separate scipy calls per step (30 at `|K| = 6` on the standard grid), and
+  `_independent_transition` re-derived the same grid coordinates with
+  `np.searchsorted` on every step (`K` more calls). Now:
+  1. The `K * g` marginal index sets are pre-computed once at init into a
+     contiguous `(K * g, g ** (K - 1))` gather matrix, and the marginalization
+     is a single batched `logsumexp(..., axis=1)`.
+  2. The per-state grid coordinates `_coords` are cached at init.
+
+  Both changes are **bit-identical** to the previous implementation, verified by
+  `TestITPLJFastPath` in `tests/test_martingale_legendre.py`, which asserts
+  `np.testing.assert_array_equal` (exact equality, not a tolerance) of both the
+  marginal beliefs and the full `log_martingale_values` trajectory against a
+  frozen copy of the masked-loop reference across `|K|` in 2..6 and `J` in
+  {0.01, 0.1, 0.5, 1.0}. The exactness is deliberate and load-bearing: the
+  gather matrix stores each marginal set in *increasing joint-index order*, which
+  is the order the boolean mask selected, so the pairwise summation tree is
+  unchanged. Variants that reshape the joint tensor instead (e.g.
+  `logsumexp(np.moveaxis(T, k, 0).reshape(g, -1), axis=1)`, or a 2-D
+  `sum(axis=0)` over degrees in the transition) are ~1.5× faster still at
+  `|K| = 6` but perturb the trajectories by up to ~9e-13 (~31 ULP), which would
+  break digit-for-digit reproducibility of previously published ITPLJ runs — so
+  the order-preserving gather is used even though it leaves some speed on the
+  table at high `|K|`. At `|K| = 7` the two approaches break even.
+
 ### Removed
 - **BREAKING: CRPS metrics consolidated onto `CrispCRPS`.** `TruncatedCRPS`,
   `ConformalCRPS`, `MatchedCRPS`, and the `CRPS` alias are **removed** from
@@ -65,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.roadmap/design/matched-crps-properness.md`.
 
 ### Added
-- **`MixtureMartingale`** — convex combination of conformal test martingales, which is itself a valid CTM by construction (linearity of conditional expectation). Takes a list of CTMs and an optional list of convex weights (default: uniform). Component martingales remain fully accessible via `mix.martingales[i]` for trajectory analysis. The mixture's `b_n` and `B_n` are the weighted sums of the components' exposed functions.
+- **`MixtureMartingale`** — convex combination of conformal test martingales, which is itself a valid CTM by construction (linearity of conditional expectation). Takes a list of CTMs and an optional list of convex weights (default: uniform). Component martingales remain fully accessible via `mix.martingales[i]` for trajectory analysis. The mixture's `b_n` and `B_n` are the *capital-weighted* sums of the components' exposed functions — each component is weighted by its current capital `w_k M_k / sum_j w_j M_j`, which is the weight the realised multiplier actually uses (see the Fixed entry below).
 - **`trace` option on the `progressive_val` family** — `progressive_val`, `progressive_val_venn`, `iter_progressive_val` and `iter_progressive_val_venn` now accept `trace: bool = False`. When enabled, the returned metric additionally carries `metric.trace_y` (true labels) and `metric.trace_gamma` (the per-step prediction sets — `ConformalPredictionSet` for conformal predictors, `VennPrediction` for Venn), recorded in label-arrival order so `len(metric.trace_y) == len(metric.values)`. This is the missing piece for plotting intervals: after `progressive_val(model, X, y, epsilon=0.1, metric=ErrorRate(), trace=True)` you can visualise directly with `plot_intervals(metric)` (or pass `metric.trace_y, metric.trace_gamma` explicitly). Lazy-teacher steps (`y=None`) are excluded from the trace, and `trace=False` (the default) leaves no attributes behind, so existing callers are unaffected. For the `iter_*` variants each yielded snapshot carries `trace_y` / `trace_gamma` for the steps that resolved since the previous snapshot.
 - **Plotting helpers now accept a `Metrics` composite** — `plot_coverage`, `plot_set_sizes` and `plot_intervals` no longer require you to index out the specific member (e.g. `metrics["ErrorRate"]`). A whole `Metrics` object returned by `progressive_val` can be passed directly: `plot_coverage` selects the first `ErrorRate` member, `plot_set_sizes` the first `IntervalWidth` (preferred) or `SetSize`, and `plot_intervals(metric)` reads `metric.trace_y` / `metric.trace_gamma`. A bare `Metric` is still accepted exactly as before, and a helpful `KeyError` is raised when no matching member exists.
 - **`plot_intervals` gains `label` and `show_points`** for comparing several models on one axis. `label` (default `"Prediction interval"`) sets the legend entry for the interval band; `show_points=False` suppresses the true-value scatter so that, when overlaying multiple models with a shared `ax` and distinct `interval_kwargs={"color": ...}`, `y_true` is drawn only once. Example:
@@ -205,6 +257,122 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     classifier alignment, save/load round-trip).
 
 ### Fixed
+  - **`SleeperDrifter` exposed a bet that ignored its own sleeping reserve.**
+    Same defect as `SleeperStayer` above: the realised multiplier is `[S_sleep +
+    sum_k S_k bet_k(p)] / [S_sleep + sum_k S_k]`, the capital-weighted average of
+    the (drifted) expert bets *together with* the sleeping reserve, which bets the
+    constant `1` (density `1`, CDF `u`).  The exposed `b_n`/`B_n` normalised over
+    the active experts only and dropped the sleeping term.  They now weight all
+    capital by `S / M_{n-1}` (sleeping weight `w_sleep` contributes `w_sleep` to
+    `b_n` and `w_sleep * u` to `B_n`), using the drifted thresholds at step
+    `n + 1`; if every expert has been pruned all capital is asleep and the bet is
+    `1`.  The capital trajectory `M_n` was always correct.  Also fixes a latent
+    stale-function bug: the old code only refreshed `b_n`/`B_n` when
+    `self._experts` was non-empty, so a fully-pruned martingale kept exposing a
+    stale bet.  `tests/test_martingale.py` adds
+    `TestSleeperDrifter::test_exposed_bet_faithful_includes_sleeping_reserve`.
+  - **`SleeperStayer` exposed a bet that ignored its own sleeping reserve.** The
+    realised multiplier is `[S_sleep + sum_k S_k bet_k(p)] / [S_sleep + sum_k
+    S_k]`, i.e. the capital-weighted average of the expert bets *together with
+    the sleeping reserve*, which preserves capital and therefore bets the
+    constant `1` (density `1`, CDF `u`).  The exposed `b_n`/`B_n` normalised over
+    the active experts only and dropped the sleeping term, so they disagreed
+    with the realised multiplier whenever the reserve still held capital — which
+    is most of the time for small `R`, where the reserve dominates.  The exposed
+    bet/CDF now weight all capital by `S / M_{n-1}` (sleeping weight `w_sleep`
+    contributes `w_sleep * 1` to `b_n` and `w_sleep * u` to `B_n`).  The capital
+    trajectory `M_n` was always correct.  `tests/test_martingale.py` adds
+    `TestSleeperStayer::test_exposed_bet_faithful_includes_sleeping_reserve`.
+  - **`MixtureMartingale` exposed the fixed-weight mixture `sum_k w_k b_k`
+    instead of the capital-weighted mixture.** For `M_n = sum_k w_k M_k` the
+    next-step multiplier is `sum_k (w_k M_k / sum_j w_j M_j) * b_k(p)`, i.e. the
+    component bets weighted by the *current capitals* `c_k = w_k M_k / sum_j
+    w_j M_j`, not the fixed convex weights `w_k`.  The fixed-weight version is
+    still a valid density (the `w_k` sum to 1) and agrees at `n = 0` (all
+    `M_k = 1`) and for identical components, so only strongly divergent
+    components exposed the mismatch with the realised multiplier.  The exposed
+    bet/CDF now use the capital weights (computed in log-space, matching
+    `_step`).  The capital trajectory `M_n` was always correct.
+    `tests/test_martingale.py` adds
+    `TestMixtureMartingale::test_exposed_bet_faithful_with_divergent_capitals`.
+  - **`CompositeLegendreJumper` exposed no betting/protection functions at all.**
+    The class defined `_step` but no `_update_exposed_functions` override, so it
+    inherited the base-class no-op: reading `b_n`/`B_n` returned the uniform
+    default `b_n == 1` / identity `B_n` at every step, even though the realised
+    multiplier `M_n / M_{n-1}` was the capital-weighted mixture of the
+    component bets.  Added the override mirroring
+    `CompositeJumper._update_exposed_functions`: with `M_n = (1/K) sum_k M_k`,
+    the next-step multiplier is `sum_k w_k b_k(p)` where `w_k = M_k / sum_j M_j`
+    are the current capital weights.  (At `n = 0` every component bet is `1`, so
+    the default already agrees and no `__init__` exposure is needed.)  The
+    capital trajectory `M_n` was always correct.  `tests/test_martingale_legendre.py`
+    adds
+    `TestCompositeLegendreJumper::test_exposed_bet_faithful_to_multiplier`.
+  - **`SimpleMixtureMartingale.b_n` discarded ~3.6% of its own mass, so
+    `int_0^1 b_n dp` was `0.964`, not `1`.** The exposed betting density clipped
+    its argument at `p = 1e-12` while the exposed CDF `B_n` clipped at
+    `p = 1e-300`.  The density has a heavy `1/(p log^2 p)` tail, so
+    `int_0^eps b_n = B_n(eps)` is *not* negligible: `B_n(1e-12) = 1/(12 ln 10)
+    ~= 0.036` of the mass fell below the coarser clip.  Aligning `b_n`'s clip to
+    `B_n`'s `1e-300` recovers it (`int b_n` -> `0.9986`, the residual being the
+    irreducible `B_n(1e-300)`).  The capital trajectory `M_n` was always
+    correct; only the exposed density was mis-normalised.  The universal harness
+    `tests/test_martingale_invariants.py` now enforces `int b_n = 1` (U5) for
+    this class, and `tests/test_martingale.py` adds
+    `TestSimpleMixtureMartingale::test_b_n_integrates_to_one`.
+  - **`SimpleJumper` exposed a betting function that disagreed with its own
+    realised multiplier on an asymmetric expert grid.** Two defects, both masked
+    by the default grid `[-1, -0.5, 0, 0.5, 1]` (symmetric about 0) and neither
+    touching the capital trajectory (`M_n` was always correct, since `_step`
+    recomputes from the per-expert log-wealth):
+    1. `_update_exposed_functions` set the effective slope to
+       `eps_bar = (1 - J) * sum_eps eps * w_eps`, dropping the re-randomised
+       fraction's contribution. The `_step` re-randomisation injects a slope of
+       `J * mean(E)` (the grid mean of the freshly re-randomised `J` fraction),
+       so the exposed `b_n(u) = 1 + eps_bar * (u - 0.5)` under-counted the slope
+       whenever `mean(E) != 0`. The correct slope is
+       `eps_bar = (1 - J) * sum_eps eps * w_eps + J * mean(E)`, which reproduces
+       the realised multiplier `M_n / M_{n-1}` to machine precision on any grid.
+    2. `__init__` never called `_update_exposed_functions()` (unlike
+       `PluginMartingale`), so reading `b_n`/`B_n` on a freshly constructed
+       instance returned the base-class defaults (uniform `1.0` / identity)
+       rather than the true first-step bet.
+    `tests/test_martingale.py` adds
+    `TestSimpleJumperConfigurable::test_exposed_bet_faithful_on_asymmetric_grid`,
+    and the universal harness `tests/test_martingale_invariants.py` now runs the
+    asymmetric grid `E = [0, 0.25, 0.5, 0.75, 1]` through the multiplier-
+    faithfulness invariant (U4).
+  - **`SimpleMixtureMartingale` exposed the wrong betting/protection functions
+    before the first `update()`.** Three related defects, none of which touched
+    the capital trajectory (`M_n` was always correct, since `_step` recomputes
+    from the sufficient statistics `(n, sum_log_p)`):
+    1. `__init__` never called `_update_exposed_functions()` (unlike
+       `PluginMartingale`), so reading `b_n`/`B_n` on a freshly constructed
+       instance returned the base-class defaults (uniform `1.0` / identity)
+       rather than the true first-step bet.
+    2. `_compute_logM` short-circuited on `n == 0` and returned `0.0`.  That is
+       correct for the genuine `M_0 = 1` case (`sum_log_p == 0`), but `B_n`
+       evaluates `M_0` at the *shifted* argument `sum_log_p + log p`, where
+       `M_0(b) = (exp(b) - 1) / b != 1`.  The stale guard silently replaced the
+       CDF with the identity `B_n(p) = p`.
+    3. The class and `_compute_logM` docstrings called the closed-form factor
+       the "(upper) incomplete gamma".  `gammaln(n + 1) + log(gammainc(n + 1,
+       b))` is `scipy`'s regularized **lower** incomplete gamma, which is the
+       correct one for `int_0^1 eps**n exp(-b eps) d eps`.  The code was right;
+       only the label was wrong.
+    After the fix the exposed bet at `n = 0` is the unconditional mixture of the
+    power betting functions, i.e. the Vovk--Wang closed form `f(p) = int_0^1
+    kappa * p**(kappa - 1) d kappa = (1 - p + p log p) / (p (-log p)**2)`, and
+    the exposed CDF at `n = 0` is its integral `(1 - p) / (-log p)`.  For
+    `n >= 1` the bet is the capital ratio `M_{n+1} / M_n`, which is *not* `f(p)`:
+    the simple mixture draws a single shared `kappa` for the whole sequence, so
+    `int prod_i f_kappa(p_i) d kappa` does not factorise into
+    `prod_i int f_kappa(p_i) d kappa` (the factored product is a *different*,
+    also-valid martingale with a memoryless bet).  Guards:
+    `tests/test_martingale_audit.py::TestSimpleMixtureMartingale`
+    (`test_first_step_bet_is_vovk_wang_closed_form`,
+    `test_first_step_cdf_is_closed_form`, `test_M0_shifted_argument_formula`,
+    `test_mixture_does_not_factorise`).
   - **`SimpleMixtureMartingale` CDF now in closed form; audit verdict corrected.**
     The 2026-11-07 audit originally reported `SimpleMixtureMartingale` as "not a
     valid martingale" (empirical `E[M_1] ~ 0.857`).  That verdict was a false

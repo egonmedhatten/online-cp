@@ -193,11 +193,11 @@ class TestOnlineClassifier:
 
     def test_rejects_string_lifetime(self):
         with pytest.raises(ValueError, match="fixed float lifetime"):
-            ConformalMondrianTreeClassifier(lifetime="sqrt_n", online=True)
+            ConformalMondrianTreeClassifier(lifetime="sqrt_n", online=True, rnd_state=0)
 
     def test_rejects_max_depth(self):
         with pytest.raises(ValueError, match="max_depth=None"):
-            ConformalMondrianTreeClassifier(max_depth=5, online=True)
+            ConformalMondrianTreeClassifier(max_depth=5, online=True, rnd_state=0)
 
 
 def _reg_stream_error(seed, online, n_total=160, n_train=60):
@@ -242,11 +242,11 @@ class TestOnlineRegressor:
 
     def test_rejects_string_lifetime(self):
         with pytest.raises(ValueError, match="fixed float lifetime"):
-            ConformalMondrianTreeRegressor(lifetime="density", online=True)
+            ConformalMondrianTreeRegressor(lifetime="density", online=True, rnd_state=0)
 
     def test_rejects_max_depth(self):
         with pytest.raises(ValueError, match="max_depth=None"):
-            ConformalMondrianTreeRegressor(max_depth=4, online=True)
+            ConformalMondrianTreeRegressor(max_depth=4, online=True, rnd_state=0)
 
     @pytest.mark.slow
     def test_coverage_tracks_epsilon(self):
@@ -398,11 +398,11 @@ class TestOnlineForestClassifier:
 
     def test_rejects_string_lifetime(self):
         with pytest.raises(ValueError, match="fixed float lifetime"):
-            ConformalMondrianForestClassifier(lifetime="sqrt_n", online=True)
+            ConformalMondrianForestClassifier(lifetime="sqrt_n", online=True, rnd_state=0)
 
     def test_rejects_max_depth(self):
         with pytest.raises(ValueError, match="max_depth=None"):
-            ConformalMondrianForestClassifier(max_depth=5, online=True)
+            ConformalMondrianForestClassifier(max_depth=5, online=True, rnd_state=0)
 
     @pytest.mark.slow
     def test_coverage_tracks_epsilon(self):
@@ -485,11 +485,11 @@ class TestOnlineForestRegressor:
 
     def test_rejects_string_lifetime(self):
         with pytest.raises(ValueError, match="fixed float lifetime"):
-            ConformalMondrianForestRegressor(lifetime="density", online=True)
+            ConformalMondrianForestRegressor(lifetime="density", online=True, rnd_state=0)
 
     def test_rejects_max_depth(self):
         with pytest.raises(ValueError, match="max_depth=None"):
-            ConformalMondrianForestRegressor(max_depth=4, online=True)
+            ConformalMondrianForestRegressor(max_depth=4, online=True, rnd_state=0)
 
     @pytest.mark.slow
     def test_coverage_tracks_epsilon(self):

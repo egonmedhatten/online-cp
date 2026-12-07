@@ -21,6 +21,7 @@ from scipy.stats import binomtest, kstest
 # Import additional models
 from online_cp import (
     ConformalLassoRegressor,
+    ConformalLogisticRegression,
     ConformalMondrianForestClassifier,
     ConformalMondrianForestRegressor,
     ConformalMondrianTreeClassifier,
@@ -96,7 +97,7 @@ def test_ridge_regressor_coverage_validity():
         X = rng.normal(size=(N, d))
         beta = rng.normal(size=d)
         y = X @ beta + rng.normal(scale=0.5, size=N)
-        cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+        cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
         metric = progressive_val(cp, X, y, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -116,7 +117,7 @@ def test_mondrian_tree_regressor_coverage_validity():
         X = rng.normal(size=(N, d))
         beta = rng.normal(size=d)
         y = X @ beta + rng.normal(scale=0.5, size=N)
-        cp = ConformalMondrianTreeRegressor(lifetime=1.0, online=True)
+        cp = ConformalMondrianTreeRegressor(lifetime=1.0, online=True, rnd_state=0)
         metric = progressive_val(cp, X, y, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -138,7 +139,7 @@ def test_knn_classifier_coverage_validity():
         X = rng.normal(size=(N, d))
         X[labels == 0] -= 1.5
         X[labels == 1] += 1.5
-        clf = ConformalNearestNeighboursClassifier(k=1, label_space=np.array([0, 1]))
+        clf = ConformalNearestNeighboursClassifier(k=1, label_space=np.array([0, 1]), rnd_state=0)
         metric = progressive_val(clf, X, labels, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -272,7 +273,7 @@ def test_knn_regressor_coverage_validity():
     total_preds = 0
     for _ in range(n_runs):
         X, y = generate_linear_data(rng, N, d)
-        cp = ConformalNearestNeighboursRegressor(k=5)
+        cp = ConformalNearestNeighboursRegressor(k=5, rnd_state=0)
         metric = progressive_val(cp, X, y, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -297,7 +298,7 @@ def test_kernel_ridge_regressor_coverage_validity():
     total_preds = 0
     for _ in range(n_runs):
         X, y = generate_linear_data(rng, N, d)
-        cp = KernelConformalRidgeRegressor(kernel=GaussianKernel(sigma=1.0), a=1.0)
+        cp = KernelConformalRidgeRegressor(kernel=GaussianKernel(sigma=1.0), a=1.0, rnd_state=0)
         metric = progressive_val(cp, X, y, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -317,7 +318,7 @@ def test_lasso_regressor_coverage_validity():
     total_preds = 0
     for _ in range(n_runs):
         X, y = generate_linear_data(rng, N, d)
-        cp = ConformalLassoRegressor(lam=0.1)
+        cp = ConformalLassoRegressor(lam=0.1, rnd_state=0)
         metric = progressive_val(cp, X, y, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
         total_preds += int(metric.values.size)
@@ -343,7 +344,7 @@ def test_mondrian_forest_regressor_coverage_validity():
         X, y = generate_linear_data(rng, N, d)
         X_init, y_init = X[:20], y[:20]
         X_test, y_test = X[20:], y[20:]
-        cp = ConformalMondrianForestRegressor(n_trees=10, lifetime=1.0)
+        cp = ConformalMondrianForestRegressor(n_trees=10, lifetime=1.0, rnd_state=0)
         cp.learn_initial_training_set(X_init, y_init)
         metric = progressive_val(cp, X_test, y_test, epsilon=eps, metric=ErrorRate())
         total_errors += int(metric.values.sum())
@@ -373,11 +374,50 @@ def test_svm_classifier_coverage_validity():
     rng = np.random.default_rng(1)
     total_errors = 0
     total_preds = 0
-    for _ in range(n_runs):
+    for run_i in range(n_runs):
         X, y = generate_binary_classification_data(rng, N, d)
-        clf = ConformalSupportVectorMachine(C=1.0, kernel=GaussianKernel(sigma=1.0))
+        # rnd_state is explicit: the SVM draws a smoothed-conformal tie-break
+        # tau from self.rnd_gen on every predict, so an unseeded model would
+        # draw from OS entropy and make this pooled gate irreproducible.
+        clf = ConformalSupportVectorMachine(
+            C=1.0, kernel=GaussianKernel(sigma=1.0), rnd_state=run_i
+        )
         clf.learn_initial_training_set(X[:200], y[:200])
 
+        metric = ErrorRate()
+        for i in range(200, N):
+            x_i = X[i]
+            y_i = y[i]
+            Gamma = clf.predict(x_i, epsilon=eps)
+            metric.update(y=y_i, Gamma=Gamma)
+            clf.learn_one(x_i, y_i)
+        total_errors += int(metric.values.sum())
+        total_preds += int(metric.values.size)
+    result = binomtest(total_errors, total_preds, eps, alternative="greater")
+    assert result.pvalue > BINOM_ALPHA, (
+        f"error rate {total_errors / total_preds:.4f} significantly exceeds eps={eps} (binom p={result.pvalue:.2e})"
+    )
+
+
+@pytest.mark.slow
+def test_logistic_classifier_coverage_validity():
+    """Test ConformalLogisticRegression coverage validity.
+
+    Mirrors the SVM coverage test: warm-up on the first 200 examples, then a
+    test-then-learn stream on the remaining 200. The logistic MLE is exactly
+    converged, so the nonconformity scores are deterministic given the bag;
+    the only randomness is the smoothed-conformal tie-break tau, which is
+    seeded per run for reproducibility.
+    """
+    eps = 0.1
+    n_runs, N, d = 80, 400, 4
+    rng = np.random.default_rng(1)
+    total_errors = 0
+    total_preds = 0
+    for run_i in range(n_runs):
+        X, y = generate_binary_classification_data(rng, N, d)
+        clf = ConformalLogisticRegression(a=1.0, rnd_state=run_i)
+        clf.learn_initial_training_set(X[:200], y[:200])
         metric = ErrorRate()
         for i in range(200, N):
             x_i = X[i]
@@ -403,7 +443,7 @@ def test_mondrian_tree_classifier_coverage_validity():
     total_preds = 0
     for _ in range(n_runs):
         X, y = generate_binary_classification_data(rng, N, d)
-        clf = ConformalMondrianTreeClassifier(lifetime=1.0, online=True)
+        clf = ConformalMondrianTreeClassifier(lifetime=1.0, online=True, rnd_state=0)
         # Initialize with training data first
         clf.learn_initial_training_set(X[:200], y[:200])
 
@@ -436,7 +476,7 @@ def test_mondrian_forest_classifier_coverage_validity():
     total_preds = 0
     for _ in range(n_runs):
         X, y = generate_binary_classification_data(rng, N, d)
-        clf = ConformalMondrianForestClassifier(n_trees=10, lifetime=1.0)
+        clf = ConformalMondrianForestClassifier(n_trees=10, lifetime=1.0, rnd_state=0)
         # Initialize with training data first
         clf.learn_initial_training_set(X[:200], y[:200])
 
@@ -636,7 +676,7 @@ def test_mondrian_cps_coverage_validity():
     for _ in range(n_runs):
         X = rng.normal(size=(N, 1))
         y = rng.normal(size=N)
-        cps = MondrianTreePredictionMachine(lifetime=0.25)
+        cps = MondrianTreePredictionMachine(lifetime=0.25, rnd_state=0)
         cps.learn_initial_training_set(X, y)
 
         X_test = rng.normal(size=(100, 1))
@@ -706,7 +746,7 @@ def test_mondrian_venn_calibration_in_the_large():
     X_tr, y_tr = sample(N_train)
     X_te, y_te = sample(N_test)
 
-    venn = MondrianVennPredictor(lifetime=1.0, label_space=np.array([0, 1]))
+    venn = MondrianVennPredictor(lifetime=1.0, label_space=np.array([0, 1]), rnd_state=0)
     venn.learn_initial_training_set(X_tr, y_tr)
 
     point_preds = np.array([venn.predict(x).point for x in X_te])

@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from online_cp import (
+    ConformalLogisticRegression,
     ConformalNearestNeighboursClassifier,
     ConformalNearestNeighboursRegressor,
     ConformalSupportVectorMachine,
@@ -286,11 +287,11 @@ def test_clf_saveload_preserves_pruned_state(tmp_path):
 
 def test_pruning_requires_budget(tmp_path):
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursRegressor(k=1, pruning="reservoir")
+        ConformalNearestNeighboursRegressor(k=1, pruning="reservoir", rnd_state=0)
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursClassifier(k=1, pruning="reservoir")
+        ConformalNearestNeighboursClassifier(k=1, pruning="reservoir", rnd_state=0)
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursRegressor(k=1, pruning="window")
+        ConformalNearestNeighboursRegressor(k=1, pruning="window", rnd_state=0)
 
 
 # ---------------------------------------------------------------------------
@@ -458,6 +459,79 @@ def test_svm_coverage_preserved():
     assert rate >= 1 - eps - 0.03, f"coverage {rate:.3f} < {1 - eps}"
 
 
+def test_logistic_bit_identical_when_budget_ge_n():
+    rng = np.random.default_rng(0)
+    n, d, budget = 120, 2, 120
+    A = rng.normal(-1, 1, (n, d))
+    B = rng.normal(1, 1, (n, d))
+    X = np.vstack([A, B])
+    y = np.concatenate([np.full(n, 0), np.full(n, 1)])
+    perm = rng.permutation(2 * n)
+    X, y = X[perm], y[perm]
+    full = ConformalLogisticRegression(a=1.0, label_space=np.array([0, 1]), rnd_state=1)
+    pruned = ConformalLogisticRegression(
+        a=1.0, label_space=np.array([0, 1]), rnd_state=1, pruning="reservoir", budget=budget
+    )
+    full.learn_initial_training_set(X[:10], y[:10])
+    pruned.learn_initial_training_set(X[:10], y[:10])
+    for i in range(10, n):
+        _, pf = full.predict(X[i], epsilon=0.1, return_p_values=True)
+        _, pp = pruned.predict(X[i], epsilon=0.1, return_p_values=True)
+        for lab in (0, 1):
+            assert np.isclose(pf[lab], pp[lab]), (i, lab)
+        full.learn_one(X[i], y[i])
+        pruned.learn_one(X[i], y[i])
+    assert full.X.shape[0] == pruned.X.shape[0] == n
+
+
+def test_logistic_bag_cap_and_gram_consistency():
+    rng = np.random.default_rng(1)
+    n, d, budget = 400, 2, 50
+    A = rng.normal(-1, 1, (n, d))
+    B = rng.normal(1, 1, (n, d))
+    X = np.vstack([A, B])
+    y = np.concatenate([np.full(n, 0), np.full(n, 1)])
+    perm = rng.permutation(2 * n)
+    X, y = X[perm], y[perm]
+    m = ConformalLogisticRegression(
+        a=1.0, label_space=np.array([0, 1]), rnd_state=2, pruning="reservoir", budget=budget
+    )
+    m.learn_initial_training_set(X[:10], y[:10])
+    for i in range(10, n):
+        m.learn_one(X[i], y[i])
+        assert m.X.shape[0] <= budget, i
+        # The Gram matrix (when maintained) must match the retained bag.
+        if m.G is not None:
+            assert m.G.shape == (m.X.shape[0], m.X.shape[0]), i
+            assert np.allclose(m.G, m.X @ m.X.T, atol=1e-8), i
+        assert m.y.shape[0] == m.X.shape[0], i
+    assert m.X.shape[0] == budget
+
+
+def test_logistic_coverage_preserved():
+    rng = np.random.default_rng(3)
+    n, d, budget = 200, 2, 80
+    A = rng.normal(-1, 1, (n, d))
+    B = rng.normal(1, 1, (n, d))
+    X = np.vstack([A, B])
+    y = np.concatenate([np.full(n, 0), np.full(n, 1)])
+    perm = rng.permutation(2 * n)
+    X, y = X[perm], y[perm]
+    m = ConformalLogisticRegression(
+        a=1.0, label_space=np.array([0, 1]), rnd_state=4, pruning="reservoir", budget=budget
+    )
+    m.learn_initial_training_set(X[:20], y[:20])
+    eps = 0.1
+    covered = total = 0
+    for i in range(20, n):
+        Gamma = m.predict(X[i], epsilon=eps)
+        covered += y[i] in Gamma
+        total += 1
+        m.learn_one(X[i], y[i])
+    rate = covered / total
+    assert rate >= 1 - eps - 0.03, f"coverage {rate:.3f} < {1 - eps}"
+
+
 # ---------------------------------------------------------------------------
 # Sliding-window pruning: bit-identity, bag cap, determinism, coverage,
 # save/load
@@ -466,20 +540,20 @@ def test_svm_coverage_preserved():
 
 def test_window_requires_budget():
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursRegressor(k=1, pruning="window")
+        ConformalNearestNeighboursRegressor(k=1, pruning="window", rnd_state=0)
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursClassifier(k=1, pruning="window")
+        ConformalNearestNeighboursClassifier(k=1, pruning="window", rnd_state=0)
     with pytest.raises(ValueError):
-        ConformalSupportVectorMachine(kernel="rbf", label_space=[-1, 1], pruning="window")
+        ConformalSupportVectorMachine(kernel="rbf", label_space=[-1, 1], pruning="window", rnd_state=0)
     with pytest.raises(ValueError):
-        KernelConformalRidgeRegressor(kernel="rbf", pruning="window")
+        KernelConformalRidgeRegressor(kernel="rbf", pruning="window", rnd_state=0)
 
 
 def test_window_rejects_unknown_strategy():
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursRegressor(k=1, pruning="sv", budget=10)
+        ConformalNearestNeighboursRegressor(k=1, pruning="sv", budget=10, rnd_state=0)
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursClassifier(k=1, pruning="sv", budget=10)
+        ConformalNearestNeighboursClassifier(k=1, pruning="sv", budget=10, rnd_state=0)
 
 
 def test_window_keeps_most_recent_and_caps_bag():
@@ -790,7 +864,7 @@ def test_model_rejects_invalid_string_pruning():
     from online_cp import ConformalNearestNeighboursRegressor
 
     with pytest.raises(ValueError):
-        ConformalNearestNeighboursRegressor(k=3, pruning="leverage", budget=10)
+        ConformalNearestNeighboursRegressor(k=3, pruning="leverage", budget=10, rnd_state=0)
 
 
 def test_model_accepts_custom_data_blind_strategy():

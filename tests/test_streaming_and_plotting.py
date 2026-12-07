@@ -27,7 +27,7 @@ def _close_figures():
 def ridge_model(linear_dataset):
     """A ridge regressor with initial training set."""
     X, y = linear_dataset
-    model = ConformalRidgeRegressor(a=1.0)
+    model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
     model.learn_initial_training_set(X[:50], y[:50])
     return model, X[50:], y[50:]
 
@@ -46,7 +46,7 @@ class TestStreamingEval:
     def test_streaming_tuples(self, linear_dataset):
         """Accept iterable of (x, y) tuples."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         stream = list(zip(X[50:100], y[50:100]))
@@ -57,7 +57,7 @@ class TestStreamingEval:
     def test_streaming_with_timestamps(self, linear_dataset):
         """Accept iterable of (x, y, t) triples."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         stream = [(X[i], y[i], f"t{i}") for i in range(50, 80)]
@@ -68,7 +68,7 @@ class TestStreamingEval:
     def test_learn_false(self, linear_dataset):
         """learn=False means model doesn't update."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         n_before = model.X.shape[0]
@@ -78,7 +78,7 @@ class TestStreamingEval:
     def test_learn_callable(self, linear_dataset):
         """learn=callable controls per-step learning."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         n_before = model.X.shape[0]
@@ -90,7 +90,7 @@ class TestStreamingEval:
     def test_iter_yields_timestamps(self, linear_dataset):
         """iter_progressive_val yields 't' field."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         stream = [(X[i], y[i], 1000 + i) for i in range(50, 60)]
@@ -111,7 +111,7 @@ class TestStreamingEval:
     def test_delay_int_resolves_all_labels(self, linear_dataset):
         """Fixed delay: all labels are resolved after progressive_val returns."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
         metric = ErrorRate()
         progressive_val(model, X[50:100], y[50:100], epsilon=0.1, metric=metric, delay=3)
@@ -120,7 +120,7 @@ class TestStreamingEval:
     def test_delay_callable(self, linear_dataset):
         """Callable delay returning 0 behaves identically to delay=0."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
         metric = ErrorRate()
         progressive_val(
@@ -136,7 +136,7 @@ class TestStreamingEval:
     def test_lazy_teacher_none_labels(self, linear_dataset):
         """y=None in stream skips metric update and learning."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
         n_before = model.X.shape[0]
         # Every other label is missing.
@@ -151,13 +151,13 @@ class TestStreamingEval:
         X, y = linear_dataset
 
         # delay=0: 20 samples, step=10 -> exactly 2 snapshots, no teardown.
-        model1 = ConformalRidgeRegressor(a=1.0)
+        model1 = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model1.learn_initial_training_set(X[:50], y[:50])
         snaps_no_delay = list(iter_progressive_val(model1, X[50:70], y[50:70], epsilon=0.1, step=10, delay=0))
         assert len(snaps_no_delay) == 2
 
         # delay=5: items 15-19 have arrival steps 20-24, resolved in teardown.
-        model2 = ConformalRidgeRegressor(a=1.0)
+        model2 = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model2.learn_initial_training_set(X[:50], y[:50])
         snaps_delayed = list(iter_progressive_val(model2, X[50:70], y[50:70], epsilon=0.1, step=10, delay=5))
         # step=10 snapshot, step=20 snapshot, teardown snapshot.
@@ -240,7 +240,7 @@ class TestTrace:
     def test_trace_lazy_teacher_skips(self, linear_dataset):
         """Lazy-teacher steps (y=None) are excluded from the trace."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
         stream = [(X[i], y[i] if i % 2 == 0 else None) for i in range(50, 70)]
         metric = ErrorRate()
@@ -252,7 +252,7 @@ class TestTrace:
     def test_trace_with_delay(self, linear_dataset):
         """Under delay>0 the trace is still fully resolved and length-correct."""
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
         metric = ErrorRate()
         progressive_val(model, X[50:80], y[50:80], epsilon=0.1, metric=metric, trace=True, delay=3)
@@ -398,7 +398,7 @@ class TestPlotting:
         from online_cp.plotting import plot_intervals
 
         X, y = linear_dataset
-        model = ConformalRidgeRegressor(a=1.0)
+        model = ConformalRidgeRegressor(a=1.0, rnd_state=0)
         model.learn_initial_training_set(X[:50], y[:50])
 
         intervals = []

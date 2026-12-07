@@ -519,41 +519,131 @@ class TestExpertAggregationStrategy:
 # --------------------------------------------------------------------------- #
 
 
+# --------------------------------------------------------------------------- #
+# Universal invariant harness for *every* betting strategy.                    #
+#                                                                              #
+# A betting strategy is a density estimator ``g`` on ``[0, 1]`` with CDF ``G``.#
+# The defining invariants (ALRW2 ch. 8) — the ones the wrapping martingale     #
+# silently relies on — are:                                                    #
+#   I1  ``g(p) >= 0`` on ``(0, 1)``                                            #
+#   I2  ``G(0) = 0``, ``G(1) = 1``                                             #
+#   I3  ``G`` non-decreasing                                                   #
+#   I4  ``G(p) == int_0^p g``  (the CDF really is the integral of the density) #
+#   I5  before any data the estimator is the uniform/no-betting default        #
+#       (``g = 1``, ``G = p``) — only for the adaptive-from-uniform strategies. #
+#                                                                              #
+# I4 is the load-bearing one: it ties the two public methods together, and     #
+# together with I2 it implies ``int_0^1 g = 1`` *without* a full-range         #
+# quadrature.  We deliberately avoid integrating ``g`` all the way to ``0``:   #
+# ParticleFilter's heavy near-0 tail makes that quadrature return ``nan``      #
+# (``inf * 0``), even though the density is finite on the interior and the CDF #
+# is perfectly valid.  The interior cumulative-integral comparison is exact to #
+# < 1e-4 across seeds, so it is a reliable gate.  (A deliberately mis-scaled   #
+# CDF is caught: a 0.9x factor shows up as a 0.089 discrepancy.)               #
+# --------------------------------------------------------------------------- #
+_STRATEGY_REGISTRY: dict[str, tuple[callable, dict]] = {
+    "Base": (BettingStrategy, {"fresh_uniform": True}),
+    "BetaKernel": (BetaKernel, {"fresh_uniform": True}),
+    "GaussianKDE": (lambda: GaussianKDE(bandwidth="silverman"), {"fresh_uniform": True}),
+    "BetaMoments": (BetaMoments, {"fresh_uniform": True}),
+    "BetaMLE": (BetaMLE, {"fresh_uniform": True}),
+    "ParticleFilter": (
+        lambda: ParticleFilterStrategy(num_particles=200, seed=11),
+        {"fresh_uniform": False},
+    ),
+    "Fixed": (
+        lambda: FixedStrategy(pdf=lambda x: 2 * (1 - x), check_integration=False),
+        {"fresh_uniform": False},
+    ),
+    "Piecewise": (lambda: PiecewiseConstantBetting(a=0.5, b=0.3), {"fresh_uniform": False}),
+    "ExpertAgg": (
+        lambda: ExpertAggregationStrategy(
+            [GaussianKDE(bandwidth="silverman"), PiecewiseConstantBetting(a=0.5, b=0.3)]
+        ),
+        {"fresh_uniform": False},
+    ),
+}
+_STRATEGY_IDS = list(_STRATEGY_REGISTRY)
+_FRESH_UNIFORM_IDS = [n for n, (_f, o) in _STRATEGY_REGISTRY.items() if o["fresh_uniform"]]
+_PROBE_GRID = np.linspace(1e-3, 1.0 - 1e-3, 25)
+_CDF_PROBES = (0.1, 0.3, 0.5, 0.7, 0.9)
+
+
+def _integral_0_to(fn, a: float) -> float:
+    """``int_0^a fn(p) dp`` via ``p = exp(-u)`` (handles a singularity at 0)."""
+    if a <= 0.0:
+        return 0.0
+    lo = 0.0 if a >= 1.0 else -math.log(a)
+
+    def integrand(u):
+        p = math.exp(-u)
+        # ``exp(-u)`` underflows to exactly 0.0 for large u; a Beta(a<1, b)
+        # density is ``inf`` at p == 0, so ``inf * 0`` would be ``nan``.  The
+        # true integrand ``g(p) * p`` tends to 0 there (g ~ p**(a-1)), so 0.0 is
+        # the correct value; the density is finite for every p > 0.
+        if p == 0.0:
+            return 0.0
+        return float(fn(p)) * p
+
+    val, _ = quad(integrand, lo, np.inf, limit=200)
+    return val
+
+
 class TestStrategyInvariants:
-    """Properties that should hold for *every* adaptive strategy."""
+    """Invariants that must hold for *every* betting strategy."""
 
-    @pytest.mark.parametrize(
-        "strategy",
-        [
-            GaussianKDE(bandwidth="silverman"),
-            BetaMoments(),
-            BetaMLE(),
-            ParticleFilterStrategy(num_particles=200, seed=11),
-            PiecewiseConstantBetting(a=0.5, b=0.5),
-        ],
-        ids=["GaussianKDE", "BetaMoments", "BetaMLE", "ParticleFilter", "PiecewiseConstant"],
-    )
-    def test_density_nonnegative(self, strategy):
+    @pytest.mark.parametrize("name", _STRATEGY_IDS)
+    def test_density_nonnegative(self, name):
+        """I1: the density is non-negative on the open interval."""
+        fac, _ = _STRATEGY_REGISTRY[name]
+        strategy = fac()
         for p in small_p_values():
-            strategy.update(p)
-        for probe in np.linspace(0.0, 1.0, 11):
-            assert strategy.bet(probe) >= 0.0
+            strategy.update(float(p))
+        for probe in _PROBE_GRID:
+            assert strategy.bet(float(probe)) >= 0.0, f"{name}: negative density at {probe}"
 
-    @pytest.mark.parametrize(
-        "strategy",
-        [
-            GaussianKDE(bandwidth="silverman"),
-            BetaMoments(),
-            BetaMLE(),
-            ParticleFilterStrategy(num_particles=200, seed=11),
-        ],
-        ids=["GaussianKDE", "BetaMoments", "BetaMLE", "ParticleFilter"],
-    )
-    def test_cdf_anchored_at_boundaries(self, strategy):
+    @pytest.mark.parametrize("name", _STRATEGY_IDS)
+    def test_cdf_anchored_at_boundaries(self, name):
+        """I2: the CDF is anchored at 0 and 1."""
+        fac, _ = _STRATEGY_REGISTRY[name]
+        strategy = fac()
         for p in small_p_values():
-            strategy.update(p)
+            strategy.update(float(p))
         assert strategy.integrate(0.0) == pytest.approx(0.0, abs=1e-3)
         assert strategy.integrate(1.0) == pytest.approx(1.0, abs=1e-3)
+
+    @pytest.mark.parametrize("name", _STRATEGY_IDS)
+    def test_cdf_monotone(self, name):
+        """I3: the CDF is non-decreasing."""
+        fac, _ = _STRATEGY_REGISTRY[name]
+        strategy = fac()
+        for p in small_p_values():
+            strategy.update(float(p))
+        cdf = [float(strategy.integrate(float(x))) for x in _PROBE_GRID]
+        assert all(cdf[j + 1] >= cdf[j] - 1e-6 for j in range(len(cdf) - 1)), f"{name}: CDF not monotone"
+
+    @pytest.mark.parametrize("name", _STRATEGY_IDS)
+    def test_cdf_is_integral_of_density(self, name):
+        """I4: ``integrate(p)`` equals ``int_0^p bet`` at interior probes."""
+        fac, _ = _STRATEGY_REGISTRY[name]
+        strategy = fac()
+        for p in small_p_values():
+            strategy.update(float(p))
+        for x in _CDF_PROBES:
+            num = _integral_0_to(strategy.bet, x)
+            assert num == pytest.approx(float(strategy.integrate(x)), abs=2e-2), (
+                f"{name}: integrate({x})={float(strategy.integrate(x)):.4f} "
+                f"!= int_0^{x} bet={num:.4f}"
+            )
+
+    @pytest.mark.parametrize("name", _FRESH_UNIFORM_IDS)
+    def test_fresh_is_uniform_default(self, name):
+        """I5: before any data the estimator is the uniform/no-betting default."""
+        fac, _ = _STRATEGY_REGISTRY[name]
+        strategy = fac()
+        for x in (0.2, 0.5, 0.8):
+            assert strategy.bet(x) == pytest.approx(1.0, abs=1e-9), f"{name}: fresh density not uniform"
+            assert strategy.integrate(x) == pytest.approx(x, abs=1e-9), f"{name}: fresh CDF not identity"
 
 
 # --------------------------------------------------------------------------- #

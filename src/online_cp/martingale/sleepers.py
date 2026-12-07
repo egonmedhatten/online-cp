@@ -116,26 +116,46 @@ class SleeperStayer(ConformalTestMartingale):
         self._log_S_sleep += self._log_1_minus_R
 
     def _update_exposed_functions(self):
-        """Set b_n/B_n as wealth-weighted combination of active experts."""
+        """Set b_n/B_n as the capital-weighted bet over *all* capital.
+
+        The realised multiplier is
+
+            ``M_n / M_{n-1} = [S_sleep + sum_k S_k bet_k(p)] / [S_sleep + sum_k S_k]``
+
+        i.e. the capital-weighted average of the expert bets *together with the
+        sleeping reserve*, which preserves capital and therefore bets the
+        constant ``1`` (density ``1``, CDF ``u``).  The weights are the current
+        capitals normalised by the total ``M_{n-1}``: ``w_sleep = S_sleep /
+        M_{n-1}`` and ``w_k = S_k / M_{n-1}``.  An earlier version normalised
+        over the active experts only and dropped the sleeping term, so the
+        exposed bet disagreed with the realised multiplier whenever the reserve
+        still held capital (which is most of the time for small ``R``).  At
+        ``n = 0`` all capital is asleep, so ``w_sleep = 1`` and the bet is
+        ``1`` — matching the base default, hence no ``__init__`` exposure is
+        needed.
+        """
         log_active_sum = logsumexp(self._log_S_active)
-        if np.isfinite(log_active_sum):
-            log_weights = self._log_S_active - log_active_sum
-            weights = np.exp(log_weights)
-            left_vals = self._left
-            right_vals = self._right
-            thresholds = self._thresholds
+        log_total = np.logaddexp(self._log_S_sleep, log_active_sum)
+        w_sleep = float(np.exp(self._log_S_sleep - log_total))
+        weights = np.exp(self._log_S_active - log_total)  # active capitals / M_{n-1}
+        left_vals = self._left
+        right_vals = self._right
+        thresholds = self._thresholds
+        grid = self._grid
 
-            def _b_n(u, w=weights, l=left_vals, r=right_vals, t=thresholds):
-                bets = np.where(u <= t, l, r)
-                return float(np.dot(w, bets))
+        def _b_n(u, ws=w_sleep, w=weights, l=left_vals, r=right_vals, t=thresholds):
+            bets = np.where(u <= t, l, r)
+            return ws + float(np.dot(w, bets))
 
-            def _B_n(u, w=weights, l=left_vals, r=right_vals, t=thresholds, grid=self._grid):
-                # CDF of weighted mixture
-                cdfs = np.where(u <= t, l * u, np.array([b + r_i * (u - a) for (a, b), r_i in zip(grid, r)]))
-                return float(np.dot(w, cdfs))
+        def _B_n(u, ws=w_sleep, w=weights, l=left_vals, r=right_vals, t=thresholds, g=grid):
+            # CDF of the weighted mixture: sleeping reserve contributes ws * u
+            # (it bets the constant density 1), each expert contributes its own
+            # piecewise-linear CDF.
+            expert_cdfs = np.where(u <= t, l * u, np.array([b + r_i * (u - a) for (a, b), r_i in zip(g, r)]))
+            return ws * u + float(np.dot(w, expert_cdfs))
 
-            self.b_n = _b_n
-            self.B_n = _B_n
+        self.b_n = _b_n
+        self.B_n = _B_n
 
 
 class SleeperDrifter(ConformalTestMartingale):
@@ -261,50 +281,63 @@ class SleeperDrifter(ConformalTestMartingale):
                     self._experts[key] = log_transfer
 
     def _update_exposed_functions(self):
-        """Set b_n/B_n as wealth-weighted function for next step."""
+        """Set b_n/B_n as the capital-weighted bet over *all* capital.
+
+        The realised multiplier is
+
+            ``M_n / M_{n-1} = [S_sleep + sum_k S_k bet_k(p)] / [S_sleep + sum_k S_k]``
+
+        i.e. the capital-weighted average of the (drifted) expert bets *together
+        with the sleeping reserve*, which preserves capital and therefore bets
+        the constant ``1`` (density ``1``, CDF ``u``).  The weights are the
+        current capitals normalised by the total ``M_{n-1}``: ``w_sleep =
+        S_sleep / M_{n-1}`` and ``w_k = S_k / M_{n-1}``.  An earlier version
+        normalised over the active experts only and dropped the sleeping term,
+        so the exposed bet disagreed with the realised multiplier whenever the
+        reserve still held capital.  If every expert has been pruned all capital
+        is asleep and the bet is ``1`` — matching the base default.
+        """
         if self._experts:
-            log_vals = list(self._experts.values())
-            log_total_active = logsumexp(log_vals)
-            expert_items = list(self._experts.items())
-            log_total = log_total_active
-            n_next = self._n + 1
+            log_active_sum = logsumexp(list(self._experts.values()))
+        else:
+            log_active_sum = -np.inf
+        log_total = np.logaddexp(self._log_S_sleep, log_active_sum)
+        w_sleep = float(np.exp(self._log_S_sleep - log_total))
+        expert_items = [(key, math.exp(log_cap - log_total)) for key, log_cap in self._experts.items()]
+        n_next = self._n + 1
 
-            def _b_n(
-                u, _items=expert_items, _log_total=log_total, _n=n_next, _grid=self._grid, _M=self._batch_interval
-            ):
-                val = 0.0
-                for (bi, gi), log_cap in _items:
-                    a, b = _grid[gi]
-                    ratio = min((bi * _M) / _n, 1.0)
-                    a_prime = ratio * a + (1 - ratio) * b
-                    if 0 < a_prime < 1:
-                        f = b / a_prime if u <= a_prime else (1 - b) / (1 - a_prime)
+        def _b_n(u, ws=w_sleep, _items=expert_items, _n=n_next, _grid=self._grid, _M=self._batch_interval):
+            val = ws
+            for (bi, gi), w in _items:
+                a, b = _grid[gi]
+                ratio = min((bi * _M) / _n, 1.0)
+                a_prime = ratio * a + (1 - ratio) * b
+                if 0 < a_prime < 1:
+                    f = b / a_prime if u <= a_prime else (1 - b) / (1 - a_prime)
+                else:
+                    f = 1.0
+                val += w * f
+            return val
+
+        def _B_n(u, ws=w_sleep, _items=expert_items, _n=n_next, _grid=self._grid, _M=self._batch_interval):
+            if u <= 0.0:
+                return 0.0
+            if u >= 1.0:
+                return 1.0
+            # Sleeping reserve contributes ws * u (it bets the constant density 1)
+            val = ws * u
+            for (bi, gi), w in _items:
+                a, b = _grid[gi]
+                ratio = min((bi * _M) / _n, 1.0)
+                a_prime = ratio * a + (1 - ratio) * b
+                if 0 < a_prime < 1:
+                    if u <= a_prime:
+                        val += w * (b / a_prime) * u
                     else:
-                        f = 1.0
-                    val += math.exp(log_cap - _log_total) * f
-                return val
+                        val += w * (b + (1 - b) / (1 - a_prime) * (u - a_prime))
+                else:
+                    val += w * u
+            return val
 
-            def _B_n(
-                u, _items=expert_items, _log_total=log_total, _n=n_next, _grid=self._grid, _M=self._batch_interval
-            ):
-                if u <= 0.0:
-                    return 0.0
-                if u >= 1.0:
-                    return 1.0
-                val = 0.0
-                for (bi, gi), log_cap in _items:
-                    a, b = _grid[gi]
-                    ratio = min((bi * _M) / _n, 1.0)
-                    a_prime = ratio * a + (1 - ratio) * b
-                    w = math.exp(log_cap - _log_total)
-                    if 0 < a_prime < 1:
-                        if u <= a_prime:
-                            val += w * (b / a_prime) * u
-                        else:
-                            val += w * (b + (1 - b) / (1 - a_prime) * (u - a_prime))
-                    else:
-                        val += w * u
-                return val
-
-            self.b_n = _b_n
-            self.B_n = _B_n
+        self.b_n = _b_n
+        self.B_n = _B_n

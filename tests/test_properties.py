@@ -34,6 +34,7 @@ import numpy as np
 from online_cp import (
     PCA,
     SVD,
+    ConformalLogisticRegression,
     ConformalNearestNeighboursClassifier,
     ConformalNearestNeighboursRegressor,
     ConformalRidgeRegressor,
@@ -128,7 +129,7 @@ def _perm_from_keys(keys: list[int]) -> list[int]:
 
 
 def _fit_ridge_in_order(order: list[int]) -> ConformalRidgeRegressor:
-    cp = ConformalRidgeRegressor(a=1.0, warnings=False)
+    cp = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     for i in order:
         cp.learn_one(_OI_X[i], float(_OI_Y[i]))
     return cp
@@ -144,6 +145,57 @@ def prop_ridge_prediction_order_invariant(keys: list[int]) -> bool:
 
 def test_ridge_prediction_order_invariant():
     assert leancheck.check(prop_ridge_prediction_order_invariant, max_tests=_TESTS_SLOW, silent=True)
+
+
+# --------------------------------------------------------------------------- #
+# Property 1b: order-invariance of the logistic-regression classifier.
+#
+# The MLE is a function of the *bag* (not its order), so the p-value for a
+# fixed test object must not depend on the order in which the calibration
+# points were learned. This is the exchangeability guarantee made concrete.
+# --------------------------------------------------------------------------- #
+
+_LOG_RNG = np.random.default_rng(11)
+_LOG_N, _LOG_D = 12, 2
+_LOG_X = _LOG_RNG.normal(size=(_LOG_N, _LOG_D))
+_LOG_Y = np.where(_LOG_RNG.random(_LOG_N) > 0.5, 1, 0)
+_LOG_XQ = np.array([0.3, -0.2])
+
+
+def _fit_logistic_in_order(order: list[int]) -> ConformalLogisticRegression:
+    m = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    for i in order:
+        m.learn_one(_LOG_X[i], int(_LOG_Y[i]))
+    return m
+
+
+def prop_logistic_prediction_order_invariant(keys: list[int]) -> bool:
+    ref = _fit_logistic_in_order(list(range(_LOG_N)))
+    out = _fit_logistic_in_order(_perm_from_keys(keys))
+    p_ref = ref.compute_p_value(_LOG_XQ, 1)
+    p_out = out.compute_p_value(_LOG_XQ, 1)
+    return bool(abs(p_ref - p_out) < 1e-9)
+
+
+def test_logistic_prediction_order_invariant():
+    assert leancheck.check(prop_logistic_prediction_order_invariant, max_tests=_TESTS_SLOW, silent=True)
+
+
+# --------------------------------------------------------------------------- #
+# Property 1c: logistic p-values are always in [0, 1].
+# --------------------------------------------------------------------------- #
+
+
+_LOG_MODEL = _fit_logistic_in_order(list(range(_LOG_N)))
+
+
+def prop_logistic_p_value_in_unit_interval(ks: list[int], tau: UnitProb) -> bool:
+    p = _LOG_MODEL.compute_p_value(_LOG_XQ, int(ks[0] % 2) if ks else 0)
+    return bool(-1e-9 <= p <= 1.0 + 1e-9)
+
+
+def test_logistic_p_value_in_unit_interval():
+    assert leancheck.check(prop_logistic_p_value_in_unit_interval, max_tests=_TESTS_MED, silent=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -172,7 +224,7 @@ def _delay_array(delays: list[int]) -> np.ndarray:
 
 def prop_streaming_accounting_integrity(delays: list[int]) -> bool:
     d = _delay_array(delays)
-    model = ConformalRidgeRegressor(a=1.0, warnings=False)
+    model = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     metric = ErrorRate()
     progressive_val(
         model,
@@ -259,7 +311,7 @@ _NS_N, _NS_D = 60, 3
 _NS_X = _NS_RNG.normal(size=(_NS_N, _NS_D))
 _NS_Y = _NS_X @ np.array([1.0, -0.5, 0.25]) + 0.2 * _NS_RNG.normal(size=_NS_N)
 _NS_XQ = np.array([0.1, 0.2, -0.1])
-_NS_MODEL = ConformalRidgeRegressor(a=1.0, warnings=False)
+_NS_MODEL = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
 _NS_MODEL.learn_initial_training_set(_NS_X, _NS_Y)
 
 
@@ -353,7 +405,7 @@ _DI_RNG = np.random.default_rng(3)
 _DI_N, _DI_D = 10, 2
 _DI_X = _DI_RNG.normal(size=(_DI_N, _DI_D))
 _DI_Y = _DI_X @ np.array([1.0, 0.5]) + 0.1 * _DI_RNG.normal(size=_DI_N)
-_DI_MODEL = ConformalRidgeRegressor(a=1.0, warnings=False)
+_DI_MODEL = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
 _DI_MODEL.learn_initial_training_set(_DI_X, _DI_Y)
 # Baseline: no delay, frozen model.
 _DI_BASELINE = progressive_val(_DI_MODEL, _DI_X, _DI_Y, epsilon=0.2, metric=ErrorRate(), learn=False).get()
@@ -750,13 +802,13 @@ def prop_predict_return_update_state_equivalence(ks: list[int]) -> bool:
     x_new, y_new = _new_point(ks)
 
     # Path A: uncached predict + normal learn_one.
-    cp_a = ConformalRidgeRegressor(a=1.0, warnings=False)
+    cp_a = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     cp_a.learn_initial_training_set(_PC_X.copy(), _PC_Y.copy())
     cp_a.predict(x_new, epsilon=0.3)
     cp_a.learn_one(x_new, y_new)
 
     # Path B: cached predict + learn_one with precomputed state.
-    cp_b = ConformalRidgeRegressor(a=1.0, warnings=False)
+    cp_b = ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     cp_b.learn_initial_training_set(_PC_X.copy(), _PC_Y.copy())
     _, cache = cp_b.predict(x_new, epsilon=0.3, return_update=True)
     cp_b.learn_one(x_new, y_new, precomputed=cache)
@@ -858,7 +910,7 @@ def _perm_from_keys_bag(keys: list[int]) -> list[int]:
 
 
 def _fit_bag_pipeline_in_order(order: list[int]):
-    pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False)
+    pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     for i in order:
         pipe.learn_one(_BAG_X[i], float(_BAG_Y[i]))
     return pipe
@@ -969,7 +1021,7 @@ _CPD_N_M, _CPD_D_M = 15, 2
 _CPD_X_M = _CPD_RNG_M.normal(size=(_CPD_N_M, _CPD_D_M))
 _CPD_Y_M = _CPD_X_M @ np.array([1.0, -0.5]) + 0.1 * _CPD_RNG_M.normal(size=_CPD_N_M)
 _CPD_XQ_M = np.array([0.1, 0.2])
-_CPD_MODEL_M = MondrianTreePredictionMachine(lifetime=1.0)
+_CPD_MODEL_M = MondrianTreePredictionMachine(lifetime=1.0, rnd_state=0)
 _CPD_MODEL_M.learn_initial_training_set(_CPD_X_M, _CPD_Y_M)
 _CPD_M = _CPD_MODEL_M.predict_cpd(_CPD_XQ_M)
 

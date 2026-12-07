@@ -20,6 +20,7 @@ from online_cp import (
     PCA,
     SVD,
     ConformalLassoRegressor,
+    ConformalLogisticRegression,
     ConformalNearestNeighboursClassifier,
     ConformalNearestNeighboursRegressor,
     ConformalRidgeRegressor,
@@ -401,6 +402,56 @@ class TestSVMClassifierRoundTrip:
             assert abs(pv1[lbl] - pv2[lbl]) < 1e-12
 
 
+class TestLogisticClassifierRoundTrip:
+    def test_predict_set_equality(self, tmp_path):
+        cp = _train_classifier(ConformalLogisticRegression, a=1.0, rnd_state=0)
+        path = tmp_path / "logistic.joblib"
+        cp.save(str(path))
+        loaded = ConformalLogisticRegression.load(str(path))
+        orig = cp.predict(X_TEST_CLF)
+        back = loaded.predict(X_TEST_CLF)
+        assert set(orig.elements.tolist()) == set(back.elements.tolist())
+
+    def test_warm_start_and_gram_preserved(self, tmp_path):
+        cp = _train_classifier(ConformalLogisticRegression, a=1.0, rnd_state=0)
+        path = tmp_path / "logistic_state.joblib"
+        cp.save(str(path))
+        loaded = ConformalLogisticRegression.load(str(path))
+        assert np.array_equal(cp.X, loaded.X)
+        assert np.array_equal(cp.y, loaded.y)
+        # The warm start (w_base) must round-trip.
+        assert np.allclose(cp.w_base[0], loaded.w_base[0])
+        assert abs(cp.w_base[1] - loaded.w_base[1]) < 1e-12
+        # The Gram matrix (G) must round-trip; it is None when n > d (not
+        # maintained), so handle both cases.
+        if cp.G is None:
+            assert loaded.G is None
+        else:
+            assert np.allclose(cp.G, loaded.G)
+
+    def test_rng_reproducibility(self, tmp_path):
+        cp = _train_classifier(ConformalLogisticRegression, a=1.0, rnd_state=42)
+        for xi in X_CLF[:5]:
+            cp.predict(xi)
+        path = tmp_path / "logistic_rng.joblib"
+        cp.save(str(path))
+        loaded = ConformalLogisticRegression.load(str(path))
+        _, pv1 = cp.predict(X_TEST_CLF, return_p_values=True)
+        _, pv2 = loaded.predict(X_TEST_CLF, return_p_values=True)
+        for lbl in pv1:
+            assert abs(pv1[lbl] - pv2[lbl]) < 1e-12
+
+    def test_params_preserved(self, tmp_path):
+        cp = _train_classifier(ConformalLogisticRegression, a=0.5, fit_intercept=False, nonconformity="probability", rnd_state=7)
+        path = tmp_path / "logistic_params.joblib"
+        cp.save(str(path))
+        loaded = ConformalLogisticRegression.load(str(path))
+        assert loaded.a == 0.5
+        assert loaded.fit_intercept is False
+        assert loaded.nonconformity == "probability"
+        assert loaded.rnd_state == 7
+
+
 # ---------------------------------------------------------------------------
 # Error / safety cases
 # ---------------------------------------------------------------------------
@@ -520,13 +571,13 @@ class TestSymmetryAfterLoad:
         perm = rng.permutation(N_TRAIN)
         X_perm, y_perm = X_REG[perm], Y_REG[perm]
 
-        cp1 = ConformalRidgeRegressor(a=1e-3)
+        cp1 = ConformalRidgeRegressor(a=1e-3, rnd_state=0)
         cp1.learn_initial_training_set(X_REG, Y_REG)
         path1 = tmp_path / "sym1.joblib"
         cp1.save(str(path1))
         loaded1 = ConformalRidgeRegressor.load(str(path1))
 
-        cp2 = ConformalRidgeRegressor(a=1e-3)
+        cp2 = ConformalRidgeRegressor(a=1e-3, rnd_state=0)
         cp2.learn_initial_training_set(X_perm, y_perm)
         path2 = tmp_path / "sym2.joblib"
         cp2.save(str(path2))
@@ -695,7 +746,7 @@ class TestMondrianConformalClassifierRoundTrip:
         from online_cp.classifiers import ConformalNearestNeighboursClassifier
         from online_cp.mondrian import MondrianConformalClassifier
 
-        base = ConformalNearestNeighboursClassifier(k=5, label_space=[-1, 1])
+        base = ConformalNearestNeighboursClassifier(k=5, label_space=[-1, 1], rnd_state=0)
         m = MondrianConformalClassifier(base, category_fn="label")
         m.learn_initial_training_set(X_CLF, Y_CLF)
         path = tmp_path / "mondrian_clf_label.joblib"
@@ -709,7 +760,7 @@ class TestMondrianConformalClassifierRoundTrip:
         from online_cp.classifiers import ConformalNearestNeighboursClassifier
         from online_cp.mondrian import MondrianConformalClassifier
 
-        base = ConformalNearestNeighboursClassifier(k=5, label_space=[-1, 1])
+        base = ConformalNearestNeighboursClassifier(k=5, label_space=[-1, 1], rnd_state=0)
         m = MondrianConformalClassifier(base, category_fn=_mondrian_cat_clf)
         m.learn_initial_training_set(X_CLF, Y_CLF)
         path = tmp_path / "mondrian_clf_fn.joblib"

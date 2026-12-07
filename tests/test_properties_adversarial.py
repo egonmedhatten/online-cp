@@ -44,6 +44,7 @@ import leancheck
 import numpy as np
 
 from online_cp import (
+    ConformalLogisticRegression,
     ConformalNearestNeighboursRegressor,
     ConformalRidgeRegressor,
     CrispCRPS,
@@ -329,7 +330,7 @@ _BAG_ADV_YQ = float(_BAG_ADV_Y[0])
 
 
 def _fit_bag_adv_in_order(order: list[int]):
-    pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False)
+    pipe = StandardScaler(mode="bag") | ConformalRidgeRegressor(a=1.0, warnings=False, rnd_state=0)
     for i in order:
         pipe.learn_one(_BAG_ADV_X[i], float(_BAG_ADV_Y[i]))
     return pipe
@@ -740,6 +741,99 @@ def test_mforest_exact_intervals_perm_invariant():
     assert leancheck.check(
         prop_mforest_exact_intervals_perm_invariant, max_tests=_TESTS_MED, silent=True
     )
+
+
+# ======================================================================= #
+# A16 – Logistic classifier on degenerate / tie-rich / rank-deficient data #
+#                                                                          #
+# The logistic MLE must remain well-defined (finite weights, p in [0,1])   #
+# and order-invariant on pathological bags: exact score ties (duplicate    #
+# rows), collinear features, rank-deficient Gram, and d=1.  A regression   #
+# that mis-handles the tie count in the p-value, or that lets the Newton   #
+# solver diverge on a degenerate bag, would falsify these.                 #
+# ======================================================================= #
+
+_LOG_ADV_RNG = np.random.default_rng(123)
+_LOG_ADV_N = 12
+_LOG_ADV_D = 2
+# Duplicate rows (exact ties) + a couple of distinct points.
+_LOG_ADV_X = np.vstack(
+    [
+        np.tile(np.array([[1.0, 0.0]]), (4, 1)),
+        np.tile(np.array([[-1.0, 0.0]]), (4, 1)),
+        _LOG_ADV_RNG.standard_normal((_LOG_ADV_N - 8, _LOG_ADV_D)),
+    ]
+)
+_LOG_ADV_Y = np.array([0, 0, 0, 0, 1, 1, 1, 1] + [int(v) for v in _LOG_ADV_RNG.integers(0, 2, _LOG_ADV_N - 8)])
+_LOG_ADV_XQ = np.array([0.0, 0.0])
+
+
+def _fit_logistic_adv_in_order(order: list[int]) -> ConformalLogisticRegression:
+    m = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    for i in order:
+        m.learn_one(_LOG_ADV_X[i], int(_LOG_ADV_Y[i]))
+    return m
+
+
+def prop_logistic_tie_order_invariant(keys: list[int]) -> bool:
+    """p-value must be order-invariant even with exact score ties."""
+    ref = _fit_logistic_adv_in_order(list(range(_LOG_ADV_N)))
+    out = _fit_logistic_adv_in_order(_perm_from_keys(keys, _LOG_ADV_N))
+    p_ref = ref.compute_p_value(_LOG_ADV_XQ, 1)
+    p_out = out.compute_p_value(_LOG_ADV_XQ, 1)
+    return bool(abs(p_ref - p_out) < 1e-9 and 0.0 <= p_ref <= 1.0)
+
+
+def test_logistic_tie_order_invariant():
+    assert leancheck.check(prop_logistic_tie_order_invariant, max_tests=_TESTS_SLOW, silent=True)
+
+
+def prop_logistic_p_in_unit_interval_on_ties(ks: list[int], tau: UnitProb) -> bool:
+    """p-value must stay in [0,1] on tie-rich data (tie count must be exact)."""
+    m = _fit_logistic_adv_in_order(list(range(_LOG_ADV_N)))
+    p = m.compute_p_value(_LOG_ADV_XQ, int(ks[0] % 2) if ks else 0)
+    return bool(-1e-9 <= p <= 1.0 + 1e-9)
+
+
+def test_logistic_p_in_unit_interval_on_ties():
+    assert leancheck.check(prop_logistic_p_in_unit_interval_on_ties, max_tests=_TESTS_MED, silent=True)
+
+
+def test_logistic_collinear_features():
+    """Collinear features (rank-deficient X) must not break the solver."""
+    rng = np.random.default_rng(5)
+    n = 20
+    base = rng.standard_normal((n, 2))
+    X = np.column_stack([base, base[:, 0] + 0.1 * base[:, 1]])  # col 2 = f(col 0,1)
+    y = np.where(rng.random(n) > 0.5, 1, 0)
+    m = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    m.learn_initial_training_set(X, y)
+    p = m.compute_p_value(X[0], 1)
+    assert 0.0 <= p <= 1.0
+
+
+def test_logistic_d1():
+    """A single feature (d=1) must work."""
+    rng = np.random.default_rng(6)
+    n = 20
+    X = rng.standard_normal((n, 1))
+    y = np.where(X[:, 0] > 0, 1, 0)
+    m = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    m.learn_initial_training_set(X, y)
+    p = m.compute_p_value(np.array([0.5]), 1)
+    assert 0.0 <= p <= 1.0
+
+
+def test_logistic_small_training_set():
+    """A training set smaller than the usual minimum must still produce a
+    valid (finite) p-value, not crash or return NaN."""
+    rng = np.random.default_rng(7)
+    X = rng.standard_normal((3, 2))
+    y = np.array([0, 1, 0])
+    m = ConformalLogisticRegression(a=1.0, rnd_state=0)
+    m.learn_initial_training_set(X, y)
+    p = m.compute_p_value(X[0], 1)
+    assert np.isfinite(p) and 0.0 <= p <= 1.0
 
 
 if __name__ == "__main__":

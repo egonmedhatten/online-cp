@@ -269,6 +269,10 @@ class TestVLJMeanFieldLaw:
         # consensus is a wealth-weighted mean of *some* probability vector on
         # the grid (i.e., it lies in the convex hull of the grid), and that
         # it is finite and bounded by the grid.
+        # Touch b_n first: the consensus for the exposed density is derived
+        # lazily on first access (it is only needed by b_n/B_n), so reading
+        # _eps_bar directly after update() is not meaningful.
+        _ = vlj.b_n
         eps_bar = vlj._eps_bar
         grid_min, grid_max = vlj._eps_array.min(), vlj._eps_array.max()
         assert np.all(eps_bar >= grid_min - 1e-12), f"eps_bar below grid min: {eps_bar}"
@@ -801,6 +805,300 @@ class TestVariationalLegendreJumperFastPath:
         lp = np.log(np.full((vlj.K, vlj.g), 1.0 / vlj.g))
         eb = vlj._consensus_gauss_seidel(lp)
         assert np.allclose(eb, 0.0, atol=1e-12)  # prior mean on symmetric grid
+
+    def test_gaunt_slope_k_bit_identical_to_fused_gradient(self):
+        """The per-k slope slice == the fused gradient row, exactly.
+
+        ``_gaunt_slope_k`` is the new per-coordinate coupling used inside the
+        Gauss-Seidel sweep. It must reproduce ``grad[k]`` from the fused
+        :func:`_evaluate_Z_and_grad_from_gaunt` bit-for-bit (same longdouble
+        products, magnitude sort, compensated sum), so routing the sweep
+        through it cannot move the consensus by even one bit.
+        """
+        from online_cp.martingale.legendre import (
+            _evaluate_Z_and_grad_from_gaunt,
+            _gaunt_slope_k,
+        )
+
+        rng = np.random.default_rng(20260)
+        for orders in ([1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 3, 5], [2, 4, 6, 8]):
+            vlj = VariationalLegendreJumper(
+                orders=orders, J=0.01, store_p_values=False,
+            )
+            if not vlj._gaunt_terms:
+                continue
+            for _ in range(8):
+                eb = rng.uniform(-0.5, 0.5, vlj.K)
+                _, grad = _evaluate_Z_and_grad_from_gaunt(
+                    eb, vlj._gaunt_terms, vlj.K
+                )
+                for k in range(vlj.K):
+                    assert _gaunt_slope_k(eb, k, vlj._gaunt_terms) == grad[k], (
+                        f"orders={orders} k={k} slope != fused gradient"
+                    )
+
+    def test_marginal_coupling_all_matches_per_k_slice(self):
+        """Row k of _marginal_coupling_all == _marginal_coupling(k) exactly."""
+        rng = np.random.default_rng(4242)
+        for orders in ([1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]):
+            vlj = VariationalLegendreJumper(orders=orders, J=0.01, store_p_values=False)
+            for _ in range(6):
+                eb = rng.uniform(-0.5, 0.5, vlj.K)
+                allc = vlj._marginal_coupling_all(eb)
+                for k in range(vlj.K):
+                    assert np.array_equal(allc[k], vlj._marginal_coupling(eb, k)), (
+                        f"orders={orders} k={k} all-row != per-k slice"
+                    )
+
+
+# ---------------------------------------------------------------------------
+# VariationalLegendreJumper Tier-1 performance-refactor guards
+# ---------------------------------------------------------------------------
+
+
+class TestVariationalLegendreJumperTier1Speed:
+    """Pin the VLJ semantics while low-risk constant-factor optimisations land.
+
+    These tests freeze the *behavioural contract* of the Tier-1 refactor
+    (per-k Gaunt slope in the Gauss-Seidel sweep, deferred Phase E,
+    picklable exposed functions).  They are deliberately written so they
+    hold both for the eager implementation and for the deferred one:
+
+    - INVARIANT 1 (``test_no_cross_step_warmstart``): ``_step`` must never
+      read ``self._eps_bar`` as input.  The consensus for step *n* is a
+      function of the belief at step *n-1* only; poisoning ``_eps_bar``
+      between updates must not move ``logM`` by even one bit.
+    - INVARIANT 2 (``test_eps_bar_invalidated_after_update`` /
+      ``test_pickle_roundtrip_after_update``): the exposed-function state
+      is a pure cache.  After ``update()`` with no access to ``b_n`` the
+      consensus cache must be invalid (``None``), and the object must be
+      picklable at any point in its lifecycle.
+    - ``test_deferred_phase_e_matches_eager``: reading ``b_n`` after every
+      update (forcing the next-step consensus to be materialised eagerly)
+      must produce a bit-identical ``logM`` trajectory to never reading it.
+    - ``test_trajectory_bit_identical_to_frozen_reference``: the frozen
+      64-sweep scipy reference (same closure style as
+      ``TestVariationalLegendreJumperFastPath``) extended to the J=1.0
+      degenerate jump and non-consecutive order sets.
+    """
+
+    @staticmethod
+    def _reference_solver(m, log_q_prior):
+        """Frozen reference: 64-sweep GS with per-grid-point exact coupling."""
+        from online_cp.martingale.legendre import _Z_for_own_eps
+
+        def ref_coupling(eb, k):
+            if not m._gaunt_terms:
+                return np.ones(m.g)
+            return np.array([
+                _Z_for_own_eps(eb, k, float(e), m._gaunt_terms)
+                for e in m.epsilon_grid
+            ])
+
+        w = np.exp(log_q_prior - logsumexp(log_q_prior, axis=1, keepdims=True))
+        eb = (w * m._eps_array[np.newaxis, :]).sum(axis=1)
+        if not m._gaunt_terms:
+            return eb
+        for _ in range(64):
+            prev = eb.copy()
+            for k in range(m.K):
+                coup = ref_coupling(eb, k)
+                lq = log_q_prior[k] - np.log(coup)
+                ww = np.exp(lq - logsumexp(lq))
+                eb[k] = float((ww * m._eps_array).sum())
+            if np.max(np.abs(eb - prev)) < 1e-13:
+                break
+        return eb
+
+    @staticmethod
+    def _run_reference(orders, g, J, p_values):
+        """Run the VLJ with GS/coupling patched back to the frozen reference."""
+        from online_cp.martingale.legendre import _Z_for_own_eps
+
+        m = VariationalLegendreJumper(
+            orders=orders, epsilon_grid=np.linspace(-0.5, 0.5, g), J=J,
+            store_p_values=False,
+        )
+
+        def ref_coupling(eb, k):
+            if not m._gaunt_terms:
+                return np.ones(m.g)
+            return np.array([
+                _Z_for_own_eps(eb, k, float(e), m._gaunt_terms)
+                for e in m.epsilon_grid
+            ])
+
+        def ref_gs(log_q_prior):
+            w = np.exp(log_q_prior - logsumexp(log_q_prior, axis=1, keepdims=True))
+            eb = (w * m._eps_array[np.newaxis, :]).sum(axis=1)
+            if not m._gaunt_terms:
+                return eb
+            for _ in range(64):
+                prev = eb.copy()
+                for k in range(m.K):
+                    coup = ref_coupling(eb, k)
+                    lq = log_q_prior[k] - np.log(coup)
+                    ww = np.exp(lq - logsumexp(lq))
+                    eb[k] = float((ww * m._eps_array).sum())
+                if np.max(np.abs(eb - prev)) < 1e-13:
+                    break
+            return eb
+
+        m._marginal_coupling = lambda eb, k: ref_coupling(eb, k)
+        m._consensus_gauss_seidel = ref_gs
+        for p in p_values:
+            m.update(float(p))
+        return np.asarray(m.log_martingale_values, dtype=float)
+
+    @staticmethod
+    def _run_fast(orders, g, J, p_values):
+        m = VariationalLegendreJumper(
+            orders=orders, epsilon_grid=np.linspace(-0.5, 0.5, g), J=J,
+            store_p_values=False,
+        )
+        for p in p_values:
+            m.update(float(p))
+        return np.asarray(m.log_martingale_values, dtype=float)
+
+    @pytest.mark.parametrize("J", [0.01, 1.0])
+    @pytest.mark.parametrize("g", [5, 21])
+    @pytest.mark.parametrize("orders", ([1, 3, 5], [2, 4, 6], [1, 2, 3, 4, 5]))
+    def test_trajectory_bit_identical_to_frozen_reference(self, orders, g, J):
+        """Production path == frozen 64-sweep reference on new configurations.
+
+        Extends the existing fast-path pin (J=0.01, consecutive orders) to
+        the degenerate J=1.0 jump (log(1-J) = -inf) and non-consecutive
+        order sets, where the Gaunt sparsity pattern differs.
+        """
+        rng = np.random.default_rng(2024)
+        p_values = rng.uniform(0.0, 1.0, 1200)
+        a = self._run_reference(orders, g, J, p_values)
+        b = self._run_fast(orders, g, J, p_values)
+        assert np.allclose(a, b, rtol=0, atol=1e-12), (
+            f"orders={orders} g={g} J={J} max trajectory drift "
+            f"{np.max(np.abs(a - b))}"
+        )
+
+    def test_run_to_run_determinism(self):
+        """Two fresh models on the same stream are bit-identical (no hidden state)."""
+        rng = np.random.default_rng(5)
+        p_values = rng.uniform(0.0, 1.0, 300)
+        a = self._run_fast([1, 2, 3, 4], 5, 0.05, p_values)
+        b = self._run_fast([1, 2, 3, 4], 5, 0.05, p_values)
+        assert np.array_equal(a, b)
+
+    @pytest.mark.parametrize("orders", ([1, 2], [1, 2, 3], [1, 2, 3, 4]))
+    @pytest.mark.parametrize("poison", (None, "sentinel"))
+    def test_no_cross_step_warmstart(self, orders, poison):
+        """INVARIANT 1: ``_step`` never consumes ``self._eps_bar`` as input.
+
+        The consensus at step n must be recomputed from the belief alone.
+        Between updates we overwrite ``_eps_bar`` with a poison value
+        (``None`` or an off-grid sentinel); the ``logM`` trajectory must
+        stay bit-identical to an untouched twin.  A future "warm start the
+        Gauss-Seidel from the previous consensus" optimisation would break
+        this invariant and is forbidden: it makes the step-n bet depend on
+        the step-n-1 p-value through a path the validity proof does not
+        cover.
+        """
+        rng = np.random.default_rng(314)
+        p_values = rng.uniform(0.0, 1.0, 200)
+
+        twin = VariationalLegendreJumper(orders=orders, J=0.1, store_p_values=False)
+        model = VariationalLegendreJumper(orders=orders, J=0.1, store_p_values=False)
+
+        sentinel = np.full(model.K, 99.0)
+        for p in p_values:
+            model._eps_bar = sentinel if poison == "sentinel" else None
+            model.update(float(p))
+            twin.update(float(p))
+            assert model.logM == twin.logM
+        assert np.array_equal(
+            np.asarray(model.log_martingale_values),
+            np.asarray(twin.log_martingale_values),
+        )
+
+    @pytest.mark.parametrize("orders", ([1, 2], [1, 2, 3]))
+    def test_eps_bar_invalidated_after_update(self, orders):
+        """INVARIANT 2a: after update() with no exposed-function access, the
+        consensus cache is invalid (``_eps_bar is None``).
+
+        The next-step consensus is only needed by ``b_n``/``B_n``; computing
+        it eagerly inside every ``_step`` doubles the solver work for
+        trajectory-only runs.  ``_step`` must therefore leave the cache
+        invalidated, and the first access to ``b_n`` must materialise it.
+        """
+        rng = np.random.default_rng(7)
+        m = VariationalLegendreJumper(orders=orders, J=0.1, store_p_values=False)
+        for p in rng.uniform(0.0, 1.0, 30):
+            m.update(float(p))
+            # Never touched b_n/B_n during the loop: the cache must be stale.
+            assert m._eps_bar is None, (
+                "_eps_bar must be invalidated at the end of _step when the "
+                "exposed functions were not accessed"
+            )
+        # First access materialises a valid consensus vector.
+        _ = m.b_n
+        eps_bar = m._eps_bar
+        assert eps_bar is not None
+        assert eps_bar.shape == (m.K,)
+        assert np.all(np.isfinite(eps_bar))
+        grid_min, grid_max = m._eps_array.min(), m._eps_array.max()
+        assert np.all((eps_bar >= grid_min - 1e-12) & (eps_bar <= grid_max + 1e-12))
+
+    def test_pickle_roundtrip_after_update(self):
+        """INVARIANT 2b: a VLJ mid-lifecycle (caches live or dead) pickles."""
+        import pickle
+
+        rng = np.random.default_rng(13)
+        m = VariationalLegendreJumper(orders=[1, 2, 3], J=0.1, store_p_values=False)
+        p_values = rng.uniform(0.0, 1.0, 25)
+        for p in p_values[:10]:
+            m.update(float(p))
+        _ = m.b_n  # materialise the closure caches
+        for p in p_values[10:]:
+            m.update(float(p))
+
+        restored = pickle.loads(pickle.dumps(m))
+        assert restored.logM == m.logM
+        for p in rng.uniform(0.0, 1.0, 15):
+            restored.update(float(p))
+            m.update(float(p))
+            assert restored.logM == m.logM
+
+    def test_deferred_phase_e_matches_eager(self):
+        """Materialising the next-step consensus eagerly (via b_n) must not
+        change the trajectory: Phase E feeds only the exposed density, never
+        the wealth update."""
+        rng = np.random.default_rng(2718)
+        p_values = rng.uniform(0.0, 1.0, 150)
+
+        lazy = VariationalLegendreJumper(orders=[1, 2, 3, 4], J=0.05, store_p_values=False)
+        eager = VariationalLegendreJumper(orders=[1, 2, 3, 4], J=0.05, store_p_values=False)
+        for p in p_values:
+            lazy.update(float(p))
+            eager.update(float(p))
+            _ = eager.b_n  # force the next-step consensus to be computed now
+        assert np.array_equal(
+            np.asarray(lazy.log_martingale_values),
+            np.asarray(eager.log_martingale_values),
+        )
+
+    def test_b_n_after_deferred_phase_e_matches_bet(self):
+        """The deferred consensus must still satisfy the b_n == actual-bet
+        invariant (the property that motivated Phase E in the first place)."""
+        rng = np.random.default_rng(555)
+        p_values = rng.uniform(0.02, 0.98, size=40)
+        m = VariationalLegendreJumper(orders=[1, 2, 3], J=0.1, store_p_values=False)
+        worst = 0.0
+        for i in range(len(p_values) - 1):
+            m.update(float(p_values[i]))
+            M_n = m.M
+            bn = m.b_n  # this access must materialise the next-step consensus
+            p_next = float(p_values[i + 1])
+            m.update(p_next)
+            worst = max(worst, abs(m.M / M_n - bn(p_next)))
+        assert worst < 1e-9, f"b_n/bet mismatch {worst:.3e}"
 
 
 # ---------------------------------------------------------------------------

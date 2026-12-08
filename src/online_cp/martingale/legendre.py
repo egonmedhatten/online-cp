@@ -382,6 +382,54 @@ def _evaluate_Z_and_grad_from_gaunt(eps, gaunt_terms, K):
     return float(Z), np.asarray(grad_Z, dtype=float)
 
 
+def _gaunt_slope_k(eps_bar, idx_k, gaunt_terms):
+    r"""Marginal slope ``c_k = dZ/d eps_k`` of the Gaunt expansion at ``eps_bar``.
+
+    Collecting the terms of ``Z(eps) = 1 + sum_S G_S prod_{j in S} eps_j`` that
+    contain ``idx_k`` gives the affine form
+    ``Z(eps_k -> v, eps_bar_\neq k) = 1 + v * c_k`` with
+
+        c_k = sum_{S: k in S} G_S prod_{j in S, j != k} eps_bar_j.
+
+    This is the per-coordinate slice of the gradient computed by
+    :func:`_evaluate_Z_and_grad_from_gaunt`, evaluated with the *same*
+    longdouble products, the same magnitude-stable sort and the same
+    compensated summation, so the returned value is bit-identical to
+    ``grad[idx_k]`` from that fused pass. Use it when a single coordinate's
+    coupling is needed at a point that changes after every coordinate update
+    (the Gauss-Seidel sweep), where re-running the full fused pass once per
+    coordinate would repeat the whole gradient ``K`` times per sweep.
+
+    Parameters
+    ----------
+    eps_bar : array-like
+        Consensus parameters for all K components.
+    idx_k : int
+        Index of the component whose slope is requested.
+    gaunt_terms : tuple of (indices, coefficient)
+        Precomputed non-zero Gaunt coefficients.
+
+    Returns
+    -------
+    float
+        The slope ``c_k`` (``0.0`` when no term contains ``idx_k``).
+    """
+    eps_ld = np.asarray(eps_bar, dtype=np.longdouble)
+    slope_terms = []
+    for indices, G_S in gaunt_terms:
+        if idx_k not in indices:
+            continue
+        prod_excl = np.longdouble(1.0)
+        for j in indices:
+            if j != idx_k:
+                prod_excl *= eps_ld[j]
+        slope_terms.append(np.longdouble(G_S) * prod_excl)
+    if not slope_terms:
+        return 0.0
+    slope_terms.sort(key=lambda x: abs(x))
+    return float(_compensated_sum(slope_terms))
+
+
 def compute_normalization_Z(orders, epsilon_vec):
     """Compute Z(eps) = integral_0^1 prod_k (1 + eps_k * P_k(p)) dp.
 
@@ -869,7 +917,9 @@ class VariationalLegendreJumper(ConformalTestMartingale):
     cross-degree cost is ``O(2^{|K|})`` (odd-parity sparsity keeps it small
     for practical ``|K| <= 4``). For ``|K| <= 2`` the Gaunt coupling vanishes
     (orthogonality) and the algorithm reduces exactly to the product of
-    independent SLJ sub-jumpers.
+    independent SLJ sub-jumpers. The consensus that backs the exposed
+    ``b_n``/``B_n`` is derived lazily on first access, so a run that only
+    reads the martingale value pays a single Gauss-Seidel solve per step.
 
     Parameters
     ----------
@@ -964,8 +1014,18 @@ class VariationalLegendreJumper(ConformalTestMartingale):
         calls per ``(k, sweep)``. This evaluates the slope once and applies it
         vectorized across the grid: a single ``1 + eps_array * c_k``. It is
         numerically identical to :func:`_Z_for_own_eps` (verified to <1e-12).
+
+        The slope comes from :func:`_gaunt_slope_k`, which walks only the
+        terms containing ``k``. Inside the Gauss-Seidel sweep ``eps_bar``
+        mutates after every coordinate update, so the full ``(K, g)`` coupling
+        of :meth:`_marginal_coupling_all` would be recomputed ``K`` times per
+        sweep while only one row is ever consumed; the per-k slice does
+        exactly the needed work and is bit-identical to row ``k`` of the
+        fused pass.
         """
-        return self._marginal_coupling_all(eps_bar)[k]
+        if not self._gaunt_terms:
+            return np.ones(self.g)
+        return 1.0 + self._eps_array * _gaunt_slope_k(eps_bar, k, self._gaunt_terms)
 
     def _marginal_coupling_all(self, eps_bar):
         """Coupling vectors ``Z(eps_k -> ., eps_bar_\neq k)`` for every degree.
@@ -1005,11 +1065,16 @@ class VariationalLegendreJumper(ConformalTestMartingale):
 
         Performance
         -----------
-        The per-sweep coupling for *all* degrees is obtained from a single
-        :meth:`_marginal_coupling_all` (one Gaunt-gradient evaluation), and the
-        log-normalizers use :func:`_logaddexp_rows` instead of scipy's
-        ``logsumexp``. The residual fixed point is reached in ~4 sweeps at the
-        default ``tol``, so ``max_sweeps`` is a safety cap, not a loop count.
+        Each coordinate update needs only the ``k``-th coupling row at the
+        *current* ``eps_bar`` (which mutates after every update), so the sweep
+        calls :meth:`_marginal_coupling` per coordinate. That method computes
+        the single slope ``c_k`` via :func:`_gaunt_slope_k` -- walking only the
+        Gaunt terms that contain ``k`` -- rather than recomputing the full
+        ``(K, g)`` coupling of :meth:`_marginal_coupling_all` once per
+        coordinate. The log-normalizers use :func:`_logaddexp_rows` instead of
+        scipy's ``logsumexp``. The residual fixed point is reached in ~4
+        sweeps at the default ``tol``, so ``max_sweeps`` is a safety cap, not a
+        loop count.
 
         Parameters
         ----------
@@ -1061,14 +1126,17 @@ class VariationalLegendreJumper(ConformalTestMartingale):
            test martingale.
         4. **Store the mean-field posterior** (including the Jensen-coupled
            normalizer) as the next step's belief.
-        5. **Commit the next step's consensus**: the exposed betting density
-           ``b_n`` (and hence the protection function ``B_n`` used for
-           downstream e-values) must match the bet that the next
-           ``_step()`` will place, which is the consensus derived from the
-           prior that follows from the just-stored posterior. We re-derive
-           that consensus here and cache it in ``self._eps_bar`` so that the
-           exposed density is consistent with the future bet instead of
-           lagging the belief by one step.
+        5. **Invalidate the exposed-function cache.** The exposed betting
+           density ``b_n`` (and hence the protection function ``B_n`` used for
+           downstream e-values) must match the bet that the next ``_step()``
+           will place, i.e. the consensus derived from the prior that follows
+           from the just-stored posterior. That consensus is only ever
+           consumed through ``b_n``/``B_n``, so it is NOT recomputed here:
+           ``self._eps_bar`` is set to ``None`` and
+           :meth:`_update_exposed_functions` re-derives it lazily on first
+           access. Trajectory-only runs therefore pay one Gauss-Seidel solve
+           per step instead of two, and the deferred value is identical to an
+           eagerly computed one (it never feeds the wealth update).
 
         For |K| <= 2 the Gaunt coupling vanishes (orthogonality), and the
         algorithm is exactly the product of independent SLJ sub-jumpers.
@@ -1092,10 +1160,6 @@ class VariationalLegendreJumper(ConformalTestMartingale):
         # The consensus is computed from the prior ONLY (no dependence on p_n),
         # so the plug-in bet is F_{n-1}-measurable and integrates to 1 over p.
         eps_bar = self._consensus_gauss_seidel(log_q_prior)
-        # Remember the committed consensus so the exposed betting density b_n
-        # (used for the *next* step's protection function) matches exactly the
-        # plug-in bet that update() placed.
-        self._eps_bar = eps_bar
 
         # --- Phase C: plug-in bet at the consensus ---
         Z = self._fast_Z(eps_bar)
@@ -1117,44 +1181,63 @@ class VariationalLegendreJumper(ConformalTestMartingale):
         self._log_C = log_C_stored
         self._log_C_k = logsumexp(self._log_C, axis=1)
 
-        # --- Phase E: commit the NEXT step's consensus -----------------------
-        # The plug-in bet placed above used eps_bar = _consensus(prior_n),
-        # which is F_{n-1}-measurable and integrates to 1, so S_n remains a
-        # valid test martingale. However, the exposed betting density b_n
-        # (and hence the protection function B_n used for downstream
-        # e-values) must match the bet that the NEXT update() will place,
-        # and that next bet is the consensus derived from the prior that
-        # follows from the just-stored posterior. We therefore re-derive the
-        # next step's consensus here (transition on the posterior -> solve
-        # the mean-field fixed point) and store it in self._eps_bar, so that
-        # b_n / B_n remain consistent with the actual future bet instead of
-        # lagging the belief by one step.
+        # --- Update martingale ---
+        self.logM = self._log_S
+
+        # The exposed betting density b_n (and the protection function B_n
+        # built from it) must match the bet the NEXT update() will place, i.e.
+        # the consensus derived from the prior that follows the posterior just
+        # stored above. That consensus is only ever consumed through b_n/B_n,
+        # so we do NOT recompute it eagerly here -- we invalidate the cache and
+        # let _update_exposed_functions materialise it lazily on first access.
+        # On trajectory-only runs (b_n never read) this halves the
+        # Gauss-Seidel work per step; when b_n IS read the deferred value is
+        # identical to the eager one, so the exposed density stays consistent
+        # with the actual future bet.
+        self._eps_bar = None
+
+    def _next_prior_log_q(self):
+        """Independent-transition prior (log-space) implied by the stored belief.
+
+        Applies the jump transition to the current posterior ``self._log_C``
+        and normalises, giving the ``(K, g)`` log-prior $q_{n+1|n}$ that the
+        next :meth:`_step` will bet against. Read-only with respect to the
+        belief state, so it is safe to call from :meth:`_update_exposed_functions`.
+        """
         term1 = self._log_1_minus_J + self._log_C
         term2 = self._log_J_div_g + self._log_C_k[:, np.newaxis]
         log_C_next = np.logaddexp(term1, term2)
         log_C_next_norm = logsumexp(log_C_next, axis=1)
-        log_q_next = log_C_next - log_C_next_norm[:, np.newaxis]
-        self._eps_bar = self._consensus_gauss_seidel(log_q_next)
-
-        # --- Update martingale ---
-        self.logM = self._log_S
+        return log_C_next - log_C_next_norm[:, np.newaxis]
 
     def _update_exposed_functions(self):
         r"""Set b_n and B_n using the committed consensus parameters.
 
         ``b_n`` is the plug-in density
         ``b_n(u) = prod_k (1 + eps_bar_k P_k(u)) / Z(eps_bar)``
-        where ``eps_bar`` is the *fixed* consensus vector that :meth:`update`
-        committed to at the last step (an $\mathcal{F}_{n-1}$-measurable scalar).
+        where ``eps_bar`` is the *fixed* consensus vector that the next
+        :meth:`_step` will bet on (an $\mathcal{F}_{n-1}$-measurable scalar).
         Because ``eps_bar`` is fixed and independent of ``u``, the density
         integrates to exactly 1 over $[0, 1]$, so ``b_n`` is a valid betting
         density and ``B_n`` its cumulative protection function.
+
+        The consensus is derived lazily here (from the stored posterior via
+        :meth:`_next_prior_log_q` and the mean-field fixed point) rather than
+        eagerly inside :meth:`_step`, so a run that never reads ``b_n``/``B_n``
+        pays for one Gauss-Seidel solve per step instead of two. The value is
+        identical to the eager one -- it feeds only the exposed density, never
+        the wealth update -- so ``b_n(p_{n+1}) == M_{n+1} / M_n`` still holds.
         """
         eps_bar = getattr(self, "_eps_bar", None)
         if eps_bar is None:
-            # No update yet: consensus is the uniform prior mean (0 on the
-            # standard symmetric grid), so the bet is the uniform density.
-            eps_bar = np.zeros(self.K)
+            # Commit the NEXT step's consensus: the mean-field fixed point of
+            # the prior implied by the just-stored posterior. This is exactly
+            # the consensus the next _step's Phase B will compute, so the
+            # exposed density matches the future bet. On a fresh model the
+            # stored belief is the uniform prior, whose fixed point is 0 (the
+            # uniform density), matching the no-coupling fallback.
+            eps_bar = self._consensus_gauss_seidel(self._next_prior_log_q())
+            self._eps_bar = eps_bar
 
         orders = self.orders
         Z = self._fast_Z(eps_bar)

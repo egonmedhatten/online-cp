@@ -80,6 +80,30 @@ class ConformalTestMartingale:
         self._b_n_stale = True
         self._B_n_inv_cache = None
 
+    def __getstate__(self):
+        """Drop the unpicklable betting/protection closures before pickling.
+
+        ``_b_n_cache``, ``_B_n_cache`` and ``_B_n_inv_cache`` hold closures
+        created by :meth:`_update_exposed_functions` in subclasses, which
+        cannot be pickled. They are pure caches: the next access to
+        :attr:`b_n`, :attr:`B_n` or :attr:`B_n_inv` rebuilds them from the
+        serialisable model state, so it is safe to discard them here.
+        """
+        state = self.__dict__.copy()
+        state["_b_n_cache"] = None
+        state["_B_n_cache"] = None
+        state["_B_n_inv_cache"] = None
+        state["_b_n_stale"] = True
+        return state
+
+    def __setstate__(self, state):
+        """Restore state and force the exposed functions to be rebuilt lazily."""
+        self.__dict__.update(state)
+        self._b_n_cache = lambda x: 1.0
+        self._B_n_cache = lambda x: x
+        self._B_n_inv_cache = None
+        self._b_n_stale = True
+
     @property
     def b_n(self):
         """Betting function for the next step (lazily computed)."""

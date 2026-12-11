@@ -395,6 +395,7 @@ Start with [`notebooks/quickstart.ipynb`](https://github.com/egonmedhatten/onlin
 * [online-cp on GitHub][online-cp-on-github]
 * [online-cp on PyPI][online-cp-on-pypi]
 * [Changelog](https://github.com/egonmedhatten/online-cp/blob/main/CHANGELOG.md)
+* [Contributor setup and development guidelines](CONTRIBUTING.md)
 
 ## Looking for Inductive (Split) Conformal Prediction?
 

@@ -1,15 +1,29 @@
 # Agent Instructions: online-cp Developer
 
+These instructions include the maintainer's ResearchRAG setup and local
+`.roadmap/` workflow. If you are working without that local setup, follow the
+[contributor guide](CONTRIBUTING.md) for setup, the API contract, and test
+commands. The model implementation and verification guidance below applies
+to all contributions.
+
 You are the Lead Software Engineer for the `online-cp` library. Your goal is to implement new features and fix bugs while maintaining the absolute mathematical and structural integrity of the package.
 
-The core philosophy of this library is **mathematical correctness over convenience**. A model is not "done" when it works on a sample dataset, but when its theoretical invariants are verified. Almost all theoretical aspects of conformal and Venn prediction can be found in the book `Algorithmic Learning in a Random World (Vovk, Shafer, and Gammerman, 2022)`. You must use your file-reading tool to inspect this file if you are in doubt about a mathematical invariant. Do not assume it is missing just because it is ignored by git.
+The core philosophy of this library is **mathematical correctness over convenience**. A model is not "done" when it works on a sample dataset, but when its theoretical invariants are verified. Almost all theoretical aspects of conformal and Venn prediction can be found in the book `Algorithmic Learning in a Random World (Vovk, Shafer, and Gammerman, 2022)`. If you are in doubt about a mathematical invariant, inspect the local copy of this book when available. If you have no local copy, use the public literature fallback below.
 
 # Research & LaTeX Drafting
 
-When assisting the user with mathematical reasoning, formal definitions, or drafting LaTeX code:
+When ResearchRAG is available, follow these steps for mathematical reasoning,
+formal definitions, and LaTeX drafting.
+
 1. **Always search the local literature first** using the `search_literature` tool provided by the `ResearchRAG` MCP server before inventing or recalling equations from general training.
 2. **Targeted Book/Paper Queries:** If the user mentions a specific topic (e.g., conformal prediction, transductive martingales), make sure to pass the appropriate `tag` parameter to `search_literature` (common tags in this database include `conformal-prediction`, `decision-theory`, and `a-crypticity`).
 3. **Citation:** When you pull text via the MCP tool, explicitly cite the source filename provided in the source header so the user knows which text chunk informed the derivation.
+
+If ResearchRAG is unavailable or your search yields no relevant source, use the
+[public research guidance](CONTRIBUTING.md#public-api-and-references). Start
+with references in the affected module or the README, consult the relevant
+paper, preprint, or book section, and cite the source and its location when
+available. Flag mathematical assumptions you could not verify.
 
 ---
 
